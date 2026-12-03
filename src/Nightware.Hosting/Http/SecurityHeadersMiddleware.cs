@@ -56,6 +56,10 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next, IOptions<Sec
     /// </summary>
     public const string ContentSecurityPolicyItem = "Nightware.ContentSecurityPolicy";
 
+    private const string NoTransform = "no-transform";
+
+    private const string NoStoreNoTransform = "no-store, " + NoTransform;
+
     private readonly string _contentSecurityPolicy = options.Value.ContentSecurityPolicy;
 
     private readonly string? _hsts = options.Value.HstsMaxAge > TimeSpan.Zero
@@ -73,9 +77,16 @@ public sealed class SecurityHeadersMiddleware(RequestDelegate next, IOptions<Sec
             headers.XFrameOptions = "DENY";
             headers[HeaderNames.ContentSecurityPolicy] = ctx.Items.TryGetValue(ContentSecurityPolicyItem, out var own) && own is string page ? page : csp;
             headers["Referrer-Policy"] = "no-referrer";
-            if (string.IsNullOrEmpty(headers.CacheControl))
+            // no-transform keeps a proxy's hands off the body: Cloudflare's email obfuscation otherwise swaps every
+            // address for a <template> that only its script (which the console's CSP forbids) turns back into text.
+            string cacheControl = headers.CacheControl.ToString();
+            if (string.IsNullOrEmpty(cacheControl))
             {
-                headers.CacheControl = "no-store";
+                headers.CacheControl = NoStoreNoTransform;
+            }
+            else if (!cacheControl.Contains(NoTransform, StringComparison.OrdinalIgnoreCase))
+            {
+                headers.CacheControl = cacheControl + ", " + NoTransform;
             }
 
             if (hsts is not null && ctx.Request.IsHttps)

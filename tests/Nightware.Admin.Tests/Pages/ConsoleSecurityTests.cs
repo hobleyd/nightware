@@ -50,6 +50,8 @@ public sealed class ConsoleSecurityTests : IDisposable
         csp.ShouldContain("frame-ancestors 'none'");
         csp.ShouldNotContain("script-src");
         response.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        // Cloudflare's email obfuscation would hide every address behind a script this CSP forbids.
+        response.Headers.CacheControl.NoTransform.ShouldBeTrue();
         response.Headers.GetValues("X-Content-Type-Options").Single().ShouldBe("nosniff");
     }
 

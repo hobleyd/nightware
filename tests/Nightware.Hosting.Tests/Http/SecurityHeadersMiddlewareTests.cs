@@ -63,6 +63,7 @@ public sealed class SecurityHeadersMiddlewareTests
         response.Headers.GetValues("Content-Security-Policy").Single().ShouldBe(GraphPolicy);
         response.Headers.GetValues("Referrer-Policy").Single().ShouldBe("no-referrer");
         response.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        response.Headers.CacheControl.NoTransform.ShouldBeTrue();
     }
 
     [Fact]
@@ -103,7 +104,10 @@ public sealed class SecurityHeadersMiddlewareTests
         var response = await app.GetTestClient().GetAsync("/cached", Ct);
 
         response.Headers.CacheControl!.Private.ShouldBeTrue();
+        response.Headers.CacheControl.MaxAge.ShouldBe(TimeSpan.FromSeconds(60));
         response.Headers.CacheControl.NoStore.ShouldBeFalse();
+        // A proxy may cache it as the endpoint says, but still never rewrite it.
+        response.Headers.CacheControl.NoTransform.ShouldBeTrue();
     }
 
     [Fact]
