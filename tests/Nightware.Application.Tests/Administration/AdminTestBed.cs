@@ -213,7 +213,7 @@ internal sealed class AdminTestBed
 
     public UserAccess UserAccess() => new(Actor, Identities, Entities, Scopes, Mail, Groupware, Options);
 
-    public ProvisioningPlanner Planner() => new(Actor, Entities, Identities, Scopes, Mail, Groupware, Options);
+    public ProvisioningPlanner Planner() => new(Actor, Entities, Identities, Scopes, Mail, MailDomains, Groupware, Options);
 
     public CredentialIssuer Credentials() => new(Identities, Passwords, Options);
 

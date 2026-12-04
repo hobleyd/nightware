@@ -146,6 +146,10 @@ organization claims in Keycloak is a `Conflict` detected on the Keycloak side.
   manages is skipped and named in the notice, never taken. It is idempotent,
   so adding or repairing a domain the entity already has fills in any alias a
   user lacks. Shared mailboxes and group lists get none.
+  A new user likewise gets their local part on each other domain of the
+  entity that the mail server serves, unless the wizard names an alias on
+  that domain; the plan shows them, and one someone else holds is left out
+  and named there rather than stopping the wizard.
 - The **DNS records view** reads `Domain.dnsZoneFile` (Stalwart's own zone
   text, which `publishRecords` keeps in sync: `mx`, `spf`, `dkim`, `dmarc`,
   `mtaSts`, `tlsRpt`, `autoConfig`, `autoDiscover`, `caa`, `srv`) and renders a

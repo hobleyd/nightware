@@ -329,4 +329,52 @@ public sealed class ProvisioningTests
         plan.For(BackendKind.Identity).Action.ShouldBe(PlannedAction.Conflict);
         plan.For(BackendKind.Identity).Reason.ShouldContain("administers Keycloak");
     }
+
+    /// <summary>Acme with a second and a third domain, of which the mail server serves only acme.org.</summary>
+    private void TwoMoreDomains()
+    {
+        _bed.Entities.GetAsync(AdminTestBed.Acme, Arg.Any<CancellationToken>()).Returns(AdminTestBed.AcmeEntity with
+        {
+            Domains = [AdminTestBed.Domain("acme.example"), AdminTestBed.Domain("acme.org"), AdminTestBed.Domain("acme.net")],
+        });
+        _bed.MailDomains.FindAsync(AdminTestBed.Domain("acme.org"), Arg.Any<CancellationToken>()).Returns(new MailDomainInfo("d2", AdminTestBed.Domain("acme.org"), true));
+    }
+
+    [Fact]
+    public async Task A_new_user_gets_an_alias_on_each_other_served_domain_of_the_entity()
+    {
+        TwoMoreDomains();
+
+        ProvisioningPlan plan = (await Plan.ExecuteAsync(Carol(), Ct)).Value;
+        plan.For(BackendKind.Mail).Reason.ShouldContain("Aliases on the entity's other domains: carol@acme.org.");
+
+        await Apply.ExecuteAsync(Carol(), CredentialDelivery.None, Ct);
+
+        await _bed.Identities.Received(1).SetAliasesAsync("u-new", Arg.Is<IReadOnlyList<MailAddress>>(a => a.Select(x => x.Value).SequenceEqual(new[] { "carol@acme.org" })), Arg.Any<CancellationToken>());
+        await _bed.Mail.Received(1).SetAliasesAsync("m-new", Arg.Is<IReadOnlyList<MailAddress>>(a => a.Select(x => x.Value).SequenceEqual(new[] { "carol@acme.org" })), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_requested_alias_on_a_domain_replaces_the_automatic_one()
+    {
+        TwoMoreDomains();
+
+        await Apply.ExecuteAsync(Carol(null, "c.jones@acme.org"), CredentialDelivery.None, Ct);
+
+        await _bed.Mail.Received(1).SetAliasesAsync("m-new", Arg.Is<IReadOnlyList<MailAddress>>(a => a.Select(x => x.Value).SequenceEqual(new[] { "c.jones@acme.org" })), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task An_automatic_alias_someone_else_holds_is_left_out_not_a_conflict()
+    {
+        TwoMoreDomains();
+        _bed.AddMailbox("carol@acme.org", "m-other");
+
+        ProvisioningPlan plan = (await Plan.ExecuteAsync(Carol(), Ct)).Value;
+
+        plan.HasConflict.ShouldBeFalse();
+        plan.For(BackendKind.Mail).Reason.ShouldContain("Not added: carol@acme.org (held by carol@acme.org).");
+        await Apply.ExecuteAsync(Carol(), CredentialDelivery.None, Ct);
+        await _bed.Mail.DidNotReceiveWithAnyArgs().SetAliasesAsync(default!, default!, Ct);
+    }
 }

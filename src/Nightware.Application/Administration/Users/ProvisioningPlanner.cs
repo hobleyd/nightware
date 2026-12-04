@@ -34,6 +34,7 @@ public sealed class ProvisioningPlanner(
     IIdentityAccounts identities,
     IAdminScopeSource scopes,
     IMailAccounts mail,
+    IMailDomains mailDomains,
     IGroupwareAccounts groupware,
     AdministrationOptions options)
 {
@@ -116,6 +117,14 @@ public sealed class ProvisioningPlanner(
         if (mailStep.Action != PlannedAction.Conflict)
         {
             mailStep = await CheckAliasesAsync(mailStep, mailLink.DownstreamId, existing?.Id, aliases, cancellationToken).ConfigureAwait(false);
+        }
+
+        if (mailStep.Action != PlannedAction.Conflict)
+        {
+            (IReadOnlyList<MailAddress> automatic, IReadOnlyList<string> skipped) =
+                await AutomaticAliasesAsync(entity.Value, address, aliases, mailLink.DownstreamId, existing?.Id, cancellationToken).ConfigureAwait(false);
+            aliases = [.. aliases, .. automatic];
+            mailStep = mailStep with { Reason = mailStep.Reason + AutomaticNote(automatic, skipped) };
         }
 
         BackendLink cloudLink = LinkStateEvaluator.Groupware(username, address.Value, await groupware.FindAsync(username, cancellationToken).ConfigureAwait(false),
@@ -219,6 +228,51 @@ public sealed class ProvisioningPlanner(
 
         return step;
     }
+
+    /// <summary>
+    /// The address's local part on each other domain of the entity that the mail server serves and the request
+    /// names no alias on, so a new user gets an alias on every domain (as <c>DomainAliases</c> gives existing users
+    /// when a domain is added). One that someone else holds is left out and named, never a conflict.
+    /// </summary>
+    private async Task<(IReadOnlyList<MailAddress> Added, IReadOnlyList<string> Skipped)> AutomaticAliasesAsync(
+        Entity entity, MailAddress address, IReadOnlyList<MailAddress> requested, string? accountId, string? identityId, CancellationToken cancellationToken)
+    {
+        var added = new List<MailAddress>();
+        var skipped = new List<string>();
+        foreach (MailDomain domain in entity.Domains.Where(d => d != address.Domain && !requested.Any(a => a.Domain == d)))
+        {
+            if (!MailAddress.TryCreate(address.LocalPart, domain, out MailAddress? alias)
+                || !(await mailDomains.FindAsync(domain, cancellationToken).ConfigureAwait(false)).IsSuccess)
+            {
+                continue;
+            }
+
+            Result<IdentityAccount> owner = await identities.FindByEmailAsync(alias.Value, cancellationToken).ConfigureAwait(false);
+            Result<MailAccount> holder = await mail.FindByAddressAsync(alias.Value, cancellationToken).ConfigureAwait(false);
+            if (owner.IsSuccess && owner.Value.Id != identityId)
+            {
+                skipped.Add($"{alias} (the address of Keycloak user {owner.Value.Username})");
+            }
+            else if (holder.IsSuccess && holder.Value.Id != accountId)
+            {
+                skipped.Add($"{alias} (held by {holder.Value.Address})");
+            }
+            else if ((!owner.IsSuccess && owner.Error.Kind != ErrorKind.NotFound) || (!holder.IsSuccess && holder.Error.Kind != ErrorKind.NotFound))
+            {
+                skipped.Add($"{alias} (could not be checked)");
+            }
+            else
+            {
+                added.Add(alias);
+            }
+        }
+
+        return (added, skipped);
+    }
+
+    private static string AutomaticNote(IReadOnlyList<MailAddress> added, IReadOnlyList<string> skipped) =>
+        (added.Count == 0 ? string.Empty : $" Aliases on the entity's other domains: {string.Join(", ", added)}.")
+        + (skipped.Count == 0 ? string.Empty : $" Not added: {string.Join("; ", skipped)}.");
 
     private static Error? Failed(Result<IdentityAccount> lookup) =>
         lookup.IsSuccess || lookup.Error.Kind == ErrorKind.NotFound ? null : lookup.Error;
