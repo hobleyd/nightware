@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Matching;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -62,6 +63,7 @@ public static class GraphCors
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<CorsSettings>, CorsSettingsValidator>());
 
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, CorsPreflightMatcherPolicy>());
         services.AddCors();
         services.AddOptions<CorsOptions>()
             .Configure<IOptions<CorsSettings>>(static (cors, settings) =>
@@ -100,6 +102,54 @@ public static class GraphCors
             .WithHeaders([.. AllowedHeaders])
             .WithExposedHeaders([.. ExposedHeaders])
             .SetPreflightMaxAge(PreflightMaxAge);
+    }
+}
+
+/// <summary>
+/// Picks one endpoint for a CORS preflight that still matches several. <c>POST messages</c> and <c>POST sendMail</c>
+/// each have a JSON and a MIME endpoint chosen by <c>Content-Type</c>; a preflight carries no body and so no content
+/// type, both survived matching, and routing threw an ambiguous match — a 500 with no CORS headers, which the browser
+/// reports as a CORS failure, so the web build could not send mail. Every endpoint a preflight can reach shares
+/// <see cref="GraphCors.PolicyName"/>, so which one answers changes nothing; the best-ranked one is kept. Requests
+/// that are not preflights are left alone.
+/// </summary>
+internal sealed class CorsPreflightMatcherPolicy : MatcherPolicy, IEndpointSelectorPolicy
+{
+    /// <summary>After the verb and content-type policies, so only their survivors are considered.</summary>
+    public override int Order => int.MaxValue;
+
+    public bool AppliesToEndpoints(IReadOnlyList<Endpoint> endpoints) => endpoints.Count > 1;
+
+    public Task ApplyAsync(HttpContext httpContext, CandidateSet candidates)
+    {
+        ArgumentNullException.ThrowIfNull(httpContext);
+        ArgumentNullException.ThrowIfNull(candidates);
+        var request = httpContext.Request;
+        if (!HttpMethods.IsOptions(request.Method)
+            || !request.Headers.ContainsKey(HeaderNames.Origin)
+            || !request.Headers.ContainsKey(HeaderNames.AccessControlRequestMethod))
+        {
+            return Task.CompletedTask;
+        }
+
+        // Candidates are in rank order; the first valid one is the one the selector would prefer anyway.
+        var kept = false;
+        for (var i = 0; i < candidates.Count; i++)
+        {
+            if (!candidates.IsValidCandidate(i))
+            {
+                continue;
+            }
+
+            if (kept)
+            {
+                candidates.SetValidity(i, false);
+            }
+
+            kept = true;
+        }
+
+        return Task.CompletedTask;
     }
 }
 

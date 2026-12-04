@@ -82,6 +82,26 @@ public sealed class CorsTests
         response.Headers.Contains("Access-Control-Allow-Credentials").ShouldBeFalse();
     }
 
+    /// <summary>
+    /// <c>POST messages</c> and <c>POST sendMail</c> each have a JSON and a MIME (<c>text/plain</c>) endpoint, told
+    /// apart by the request's content type. A preflight has none, so routing found both, threw an ambiguous match
+    /// and answered 500 with no CORS headers: the web build could not send mail at all (2026-12-04).
+    /// </summary>
+    [Theory]
+    [InlineData("/v1.0/me/sendMail")]
+    [InlineData("/v1.0/me/messages")]
+    [InlineData("/beta/me/sendMail")]
+    public async Task A_preflight_to_a_route_split_by_content_type_is_answered(string path)
+    {
+        await using var host = await StartAsync(WebOrigin);
+
+        var response = await host.Client.SendAsync(Preflight(path, method: "POST"), Ct);
+
+        response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        response.Headers.GetValues("Access-Control-Allow-Origin").Single().ShouldBe(WebOrigin);
+        response.Headers.GetValues("Access-Control-Allow-Methods").Single().ShouldContain("POST");
+    }
+
     [Fact]
     public async Task A_response_exposes_the_headers_the_client_reads()
     {
