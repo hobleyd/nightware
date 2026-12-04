@@ -132,7 +132,7 @@ public sealed class CatchAllTests
         _bed.Entities.AddDomainAsync(default!, default!, Ct).ReturnsForAnyArgs(WithCatchAll("u-alice"));
         _bed.MailDomains.FindAsync(Acme, Arg.Any<CancellationToken>()).Returns(new MailDomainInfo("d1", Acme, true));
 
-        DomainStatus status = (await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.example", Ct)).Value;
+        DomainStatus status = (await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.DomainAliases(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.example", Ct)).Value;
 
         status.CatchAllAddress.ShouldBe(Alice);
         await _bed.MailDomains.Received(1).SetCatchAllAsync(Acme, AdminTestBed.Address(Alice), Arg.Any<CancellationToken>());
@@ -143,7 +143,7 @@ public sealed class CatchAllTests
     {
         _bed.Entities.AddDomainAsync(default!, default!, Ct).ReturnsForAnyArgs(WithCatchAll("u-alice"));
         _bed.MailDomains.FindAsync(Acme, Arg.Any<CancellationToken>()).Returns(new MailDomainInfo("d1", Acme, true) { CatchAllAddress = "Alice@ACME.example" });
-        var repair = new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.Audit);
+        var repair = new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.DomainAliases(), _bed.Audit);
 
         await repair.ExecuteAsync(AdminTestBed.Acme, "acme.example", Ct);
         _bed.Entities.AddDomainAsync(default!, default!, Ct).ReturnsForAnyArgs(AdminTestBed.AcmeEntity);

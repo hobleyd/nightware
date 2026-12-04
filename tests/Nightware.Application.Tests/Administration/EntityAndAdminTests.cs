@@ -78,7 +78,7 @@ public sealed class EntityAndAdminTests
         _bed.ActAsEntityAdmin();
 
         (await new CreateEntity(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.Audit).ExecuteAsync("B", "beta", "beta.example", Ct)).Error!.Kind.ShouldBe(ErrorKind.Forbidden);
-        (await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.org", Ct)).Error!.Kind.ShouldBe(ErrorKind.Forbidden);
+        (await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.DomainAliases(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.org", Ct)).Error!.Kind.ShouldBe(ErrorKind.Forbidden);
         (await new RemoveEntityDomain(_bed.Actor, _bed.Entities, _bed.Groups, _bed.Mailboxes, _bed.MailDomains, _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.example", Ct)).Error!.Kind.ShouldBe(ErrorKind.Forbidden);
         await _bed.Entities.DidNotReceiveWithAnyArgs().CreateAsync(default!, Ct);
     }
@@ -89,7 +89,7 @@ public sealed class EntityAndAdminTests
         _bed.Entities.AddDomainAsync(AdminTestBed.Acme, Arg.Any<MailDomain>(), Arg.Any<CancellationToken>()).Returns(AdminTestBed.AcmeEntity);
         _bed.MailDomains.FindAsync(AdminTestBed.Domain("acme.org"), Arg.Any<CancellationToken>()).Returns(new MailDomainInfo("d2", AdminTestBed.Domain("acme.org"), false));
 
-        DomainStatus status = (await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.org", Ct)).Value;
+        DomainStatus status = (await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.DomainAliases(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.org", Ct)).Value;
 
         status.Mail.State.ShouldBe(LinkState.Linked);
         await _bed.MailDomains.DidNotReceiveWithAnyArgs().CreateAsync(default!, default!, Ct);
@@ -102,7 +102,7 @@ public sealed class EntityAndAdminTests
         _bed.Entities.AddDomainAsync(AdminTestBed.Acme, Arg.Any<MailDomain>(), Arg.Any<CancellationToken>()).Returns(AdminTestBed.AcmeEntity);
         _bed.MailDomains.FindAsync(org, Arg.Any<CancellationToken>()).Returns(new MailDomainInfo("d2", org, false), new MailDomainInfo("d2", org, true));
 
-        DomainStatus status = (await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.org", Ct)).Value;
+        DomainStatus status = (await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.DomainAliases(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.org", Ct)).Value;
 
         status.Mail.State.ShouldBe(LinkState.Linked);
         status.DkimPresent.ShouldBeTrue();
@@ -118,7 +118,7 @@ public sealed class EntityAndAdminTests
         _bed.MailDomains.FindAsync(org, Arg.Any<CancellationToken>()).Returns(new MailDomainInfo("d2", org, false));
         _bed.MailDomains.ReloadSettingsAsync(Arg.Any<CancellationToken>()).Returns(Error.Forbidden("Insufficient permissions"));
 
-        DomainStatus status = (await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.org", Ct)).Value;
+        DomainStatus status = (await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.DomainAliases(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.org", Ct)).Value;
 
         status.Mail.State.ShouldBe(LinkState.Error);
         status.Mail.Detail!.ShouldContain("without DKIM keys");
@@ -132,7 +132,7 @@ public sealed class EntityAndAdminTests
         _bed.Entities.AddDomainAsync(AdminTestBed.Acme, Arg.Any<MailDomain>(), Arg.Any<CancellationToken>()).Returns(AdminTestBed.AcmeEntity);
         _bed.MailDomains.FindAsync(org, Arg.Any<CancellationToken>()).Returns(new MailDomainInfo("d2", org, true));
 
-        await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.org", Ct);
+        await new AddEntityDomain(_bed.Actor, _bed.Entities, _bed.DomainProvisioning(), _bed.DomainAliases(), _bed.Audit).ExecuteAsync(AdminTestBed.Acme, "acme.org", Ct);
 
         await _bed.MailDomains.DidNotReceiveWithAnyArgs().ReloadSettingsAsync(Ct);
     }

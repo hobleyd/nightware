@@ -71,7 +71,7 @@ public sealed class DetailModel(
 
     public async Task<IActionResult> OnPostAddDomainAsync(string domain, CancellationToken cancellationToken) =>
         await AfterAsync(await addDomain.ExecuteAsync(Id, domain, cancellationToken), s => s.Mail.State == LinkState.Linked
-            ? $"{s.Domain} added. Publish its DNS records."
+            ? $"{s.Domain} added. Publish its DNS records.{Systems.AliasesNotice(s.Aliases)}"
             : $"{s.Domain} added in Keycloak; the mail server does not serve it yet ({s.Mail.Detail}). Try Repair.", cancellationToken);
 
     public async Task<IActionResult> OnPostCatchAllAsync(string domain, string? userId, CancellationToken cancellationToken) =>

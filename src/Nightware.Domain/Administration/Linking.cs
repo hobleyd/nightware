@@ -84,6 +84,17 @@ public sealed record DomainStatus(MailDomain Domain, BackendLink Mail, bool Dkim
 {
     /// <summary>Where the mail server sends mail to unknown addresses on the domain; null when it refuses it.</summary>
     public string? CatchAllAddress { get; init; }
+
+    /// <summary>The aliases the entity's users were given on the domain when it was added or repaired.</summary>
+    public DomainAliasResult Aliases { get; init; } = DomainAliasResult.None;
+}
+
+/// <summary>What giving an entity's users an alias on one of its domains did.</summary>
+/// <param name="Added">The aliases added, one per user who lacked one.</param>
+/// <param name="Skipped">An address that was not added, with why (someone else holds it, it is reserved, the backend refused).</param>
+public sealed record DomainAliasResult(IReadOnlyList<string> Added, IReadOnlyList<string> Skipped)
+{
+    public static DomainAliasResult None { get; } = new([], []);
 }
 
 public enum DeletionTarget

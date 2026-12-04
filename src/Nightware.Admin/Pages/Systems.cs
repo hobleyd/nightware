@@ -91,9 +91,23 @@ public static class Systems
     public static string DomainRepairNotice(DomainStatus status) => status switch
     {
         { Mail.State: not LinkState.Linked } => $"{status.Domain} is still not served by the mail server ({status.Mail.Detail}).",
-        { DkimPresent: false } => $"{status.Domain} is served by the mail server, but still has no DKIM keys.",
-        _ => $"{status.Domain} is served by the mail server, with DKIM keys.",
+        { DkimPresent: false } => $"{status.Domain} is served by the mail server, but still has no DKIM keys.{AliasesNotice(status.Aliases)}",
+        _ => $"{status.Domain} is served by the mail server, with DKIM keys.{AliasesNotice(status.Aliases)}",
     };
+
+    /// <summary>The users' aliases a domain's add or repair gave them, and those it could not, as a sentence led by a space; empty when neither.</summary>
+    public static string AliasesNotice(DomainAliasResult aliases)
+    {
+        ArgumentNullException.ThrowIfNull(aliases);
+        string added = aliases.Added.Count switch
+        {
+            0 => string.Empty,
+            1 => $" Added the alias {aliases.Added[0]}.",
+            _ => $" Added {aliases.Added.Count} aliases: {string.Join(", ", aliases.Added)}.",
+        };
+        string skipped = aliases.Skipped.Count == 0 ? string.Empty : $" Not added: {string.Join("; ", aliases.Skipped)}.";
+        return added + skipped;
+    }
 
     /// <summary>What adding a domain's MX to the mail server's MTA-STS policy achieved, the same on every page.</summary>
     public static string MtaStsHostsNotice(Nightware.Application.Administration.Entities.MtaStsCoverage coverage)

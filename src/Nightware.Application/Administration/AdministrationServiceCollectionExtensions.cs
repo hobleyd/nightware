@@ -24,6 +24,7 @@ public static class AdministrationServiceCollectionExtensions
 
         services.TryAddScoped<UserAccess>();
         services.TryAddScoped<DomainProvisioning>();
+        services.TryAddScoped<DomainAliases>();
         services.TryAddScoped<ProvisioningPlanner>();
         services.TryAddScoped<CredentialIssuer>();
         services.TryAddScoped<DeletionGuard>();

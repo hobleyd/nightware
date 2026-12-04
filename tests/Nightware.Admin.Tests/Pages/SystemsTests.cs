@@ -30,6 +30,19 @@ public sealed class SystemsTests
     }
 
     [Fact]
+    public void A_domain_repair_names_the_aliases_it_gave_and_could_not()
+    {
+        MailDomain acme = MailDomain.TryParse("acme.example", out MailDomain? d) ? d : throw new InvalidOperationException();
+        BackendLink served = new(BackendKind.Mail, LinkState.Linked, "Served.", "d1");
+
+        Systems.DomainRepairNotice(new DomainStatus(acme, served, true) { Aliases = new(["ann@acme.example"], []) })
+            .ShouldBe("acme.example is served by the mail server, with DKIM keys. Added the alias ann@acme.example.");
+        Systems.AliasesNotice(new(["a@acme.example", "b@acme.example"], ["c@acme.example (held by c@acme.example)"]))
+            .ShouldBe(" Added 2 aliases: a@acme.example, b@acme.example. Not added: c@acme.example (held by c@acme.example).");
+        Systems.AliasesNotice(DomainAliasResult.None).ShouldBeEmpty();
+    }
+
+    [Fact]
     public void Adding_to_the_MTA_STS_policy_says_whether_the_domains_MX_is_now_listed()
     {
         MailDomain acme = MailDomain.TryParse("acme.example", out MailDomain? d) ? d : throw new InvalidOperationException();

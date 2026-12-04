@@ -139,6 +139,13 @@ organization claims in Keycloak is a `Conflict` detected on the Keycloak side.
   reload is required for a new domain is verified in step 0). Order: Keycloak
   first (uniqueness), then Stalwart; a Stalwart failure leaves the domain in
   state `Missing` with a Repair button, never rolls back Keycloak.
+- Once the mail server serves the domain, every user of the entity gets
+  `<local part>@<domain>` as an alias, in Keycloak and on their mailbox
+  (`DomainAliases`, added 2026-12-04). An address someone else holds (user,
+  mailbox or list), a reserved one, or one on a mailbox the console never
+  manages is skipped and named in the notice, never taken. It is idempotent,
+  so adding or repairing a domain the entity already has fills in any alias a
+  user lacks. Shared mailboxes and group lists get none.
 - The **DNS records view** reads `Domain.dnsZoneFile` (Stalwart's own zone
   text, which `publishRecords` keeps in sync: `mx`, `spf`, `dkim`, `dmarc`,
   `mtaSts`, `tlsRpt`, `autoConfig`, `autoDiscover`, `caa`, `srv`) and renders a

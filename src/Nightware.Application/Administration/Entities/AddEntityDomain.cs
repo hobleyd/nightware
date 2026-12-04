@@ -5,9 +5,11 @@ namespace Nightware.Application.Administration.Entities;
 
 /// <summary>
 /// Adds a domain to an entity, or repairs one it already has: Keycloak first, then the mail server.
-/// Idempotent, so "Repair" on a domain the mail server is missing, or serves without DKIM keys, is the same call.
+/// Once the mail server serves it, every user of the entity gets <c>&lt;local part&gt;@domain</c> as an alias
+/// (<see cref="DomainAliases"/>). Idempotent, so "Repair" on a domain the mail server is missing, or serves without
+/// DKIM keys, is the same call, and adding a domain the entity already has gives its users any alias they lack.
 /// </summary>
-public sealed class AddEntityDomain(IAdminActor actor, IEntityRegistry entities, DomainProvisioning domains, IAuditLog audit)
+public sealed class AddEntityDomain(IAdminActor actor, IEntityRegistry entities, DomainProvisioning domains, DomainAliases aliases, IAuditLog audit)
 {
     public async Task<Result<DomainStatus>> ExecuteAsync(string entityId, string domain, CancellationToken cancellationToken)
     {
@@ -32,7 +34,9 @@ public sealed class AddEntityDomain(IAdminActor actor, IEntityRegistry entities,
 
         DomainStatus status = await domains.EnsureAsync(entity.Value, mailDomain, cancellationToken).ConfigureAwait(false);
         Record(entityId, mailDomain, true, status.Mail.State);
-        return status;
+        return status.Mail.State == LinkState.Linked
+            ? status with { Aliases = await aliases.EnsureAsync(entityId, mailDomain, cancellationToken).ConfigureAwait(false) }
+            : status;
     }
 
     private void Record(string entityId, MailDomain domain, bool succeeded, LinkState? mail) =>

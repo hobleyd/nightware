@@ -26,6 +26,7 @@ internal sealed class AdminTestBed
         Entities.GetAsync(Acme, Arg.Any<CancellationToken>()).Returns(AcmeEntity);
         Entities.GetAsync(Other, Arg.Any<CancellationToken>()).Returns(OtherEntity);
         Entities.GetMembershipsAsync(Arg.Any<string>(), Arg.Any<CancellationToken>()).Returns(Result<IReadOnlyList<string>>.Success([]));
+        Entities.ListMembersAsync(default!, default).ReturnsForAnyArgs(Result<IReadOnlyList<IdentityAccount>>.Success([]));
         Entities.AddMemberAsync(default!, default!, default).ReturnsForAnyArgs(Result.Success());
         Entities.GrantAdminAsync(default!, default!, default).ReturnsForAnyArgs(Result.Success());
         Entities.RevokeAdminAsync(default!, default!, default).ReturnsForAnyArgs(Result.Success());
@@ -217,6 +218,8 @@ internal sealed class AdminTestBed
     public CredentialIssuer Credentials() => new(Identities, Passwords, Options);
 
     public DomainProvisioning DomainProvisioning() => new(MailDomains, Identities);
+
+    public DomainAliases DomainAliases() => new(Actor, Entities, Identities, Mail, Options, Audit);
 
     /// <summary>The server's public addresses, found through <see cref="PublicDns"/> (no entity's Cloudflare token is readable here).</summary>
     public PublicAddresses PublicAddresses() => new(new DnsHosts(new DnsTokenVault(Entities, Substitute.For<ISecretSealer>()), [Substitute.For<IDnsHosting>()]), PublicDns, Options);
