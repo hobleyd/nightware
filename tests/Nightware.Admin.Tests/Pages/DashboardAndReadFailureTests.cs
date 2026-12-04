@@ -573,12 +573,20 @@ public sealed partial class DashboardAndReadFailureTests : IDisposable
         (await GetAsync("/")).ShouldNotContain("<a class=\"chip");
 
     [Fact]
-    public async Task Global_admins_open_grafana_from_the_systems_panel()
+    public async Task Global_admins_open_grafanas_nightware_dashboard_from_the_systems_panel()
     {
         _host.Settings["Admin:GrafanaUrl"] = "https://nightware.example/grafana/";
 
-        (await GetAsync("/")).ShouldContain("<a class=\"chip linked\" href=\"https://nightware.example/grafana/\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"Traces, metrics and logs (Grafana)\">Grafana: OK</a>");
+        (await GetAsync("/")).ShouldContain("<a class=\"chip linked\" href=\"https://nightware.example/grafana/d/nightware-overview/nightware-overview\" target=\"_blank\" rel=\"noopener noreferrer\" title=\"Traces, metrics and logs (Grafana)\">Grafana: OK</a>");
         (await GetAsync("/", ConsoleHost.EntityAdmin)).ShouldNotContain("/grafana/");
+    }
+
+    [Fact]
+    public async Task A_grafana_url_without_a_trailing_slash_still_opens_the_dashboard_under_it()
+    {
+        _host.Settings["Admin:GrafanaUrl"] = "https://nightware.example/grafana";
+
+        (await GetAsync("/")).ShouldContain("href=\"https://nightware.example/grafana/d/nightware-overview/nightware-overview\"");
     }
 
     [Fact]
@@ -590,7 +598,7 @@ public sealed partial class DashboardAndReadFailureTests : IDisposable
         string html = await GetAsync("/");
 
         html.ShouldContain("title=\"Traces, metrics and logs (Grafana)\">Grafana: Unreachable</a>");
-        html.ShouldContain("<a class=\"chip error\" href=\"https://nightware.example/grafana/\"");
+        html.ShouldContain("<a class=\"chip error\" href=\"https://nightware.example/grafana/d/nightware-overview/nightware-overview\"");
         html.ShouldContain("<p class=\"hint detail\">Grafana: It did not answer its health check.</p>");
     }
 

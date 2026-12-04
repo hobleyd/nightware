@@ -68,9 +68,20 @@ public sealed class IndexModel(
     /// </summary>
     public string PostTo(string handler) => $"{Url.Content("~/")}?handler={Uri.EscapeDataString(handler)}";
 
-    /// <summary>Grafana, the stack's telemetry, for a global administrator when it is configured; null otherwise.</summary>
+    /// <summary>
+    /// The Nightware overview dashboard under Grafana's root: the uid that
+    /// <c>deploy/grafana/dashboards/nightware-overview.json</c> provisions.
+    /// </summary>
+    public const string GrafanaDashboardPath = "d/nightware-overview/nightware-overview";
+
+    /// <summary>
+    /// Grafana's Nightware overview dashboard (the stack's telemetry), for a global administrator when Grafana is
+    /// configured; null otherwise. <c>Admin:GrafanaUrl</c> stays Grafana's root, which its health check builds on.
+    /// </summary>
     public string? GrafanaUrl =>
-        Actor.IsGlobal && console.Value.GrafanaUrl is { } url && !string.IsNullOrWhiteSpace(url) ? url : null;
+        Actor.IsGlobal && console.Value.GrafanaUrl is { } url && !string.IsNullOrWhiteSpace(url)
+            ? (url.EndsWith('/') ? url : url + "/") + GrafanaDashboardPath
+            : null;
 
     /// <summary>Grafana's health, checked only when <see cref="GrafanaUrl"/> is shown; null otherwise.</summary>
     public GrafanaHealth? Grafana { get; private set; }

@@ -27,7 +27,7 @@ says otherwise (empty turns export off). No port is published; everything stays 
 network. Data is in the `grafana-data` volume.
 
 Grafana is at `https://<PUBLIC_HOST>/grafana/`, reachable from `ADMIN_ALLOWED_CIDRS` like the
-console, and linked from the console dashboard's Systems panel (`Admin:GrafanaUrl`) for global
+console, and linked (straight to the Nightware overview dashboard) from the console dashboard's Systems panel (`Admin:GrafanaUrl`) for global
 admins. It signs in through Keycloak only (client `nightware-grafana`, the console's MFA), and only
 `nightware-global-admin` gets in, as a Grafana Admin. The local `admin` account
 (`GRAFANA_ADMIN_PASSWORD`) is break-glass, through the API; the login form is off.
