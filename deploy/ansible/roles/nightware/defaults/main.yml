@@ -38,7 +38,7 @@ nightware_default_entity_name: Nightware
 # and gives their mailbox Stalwart's Admin role for its web admin.
 nightware_users: []
 
-# Traces, metrics and logs from the façade go to the grafana service. Set to
+# Traces, metrics and logs from the façade, and Stalwart's metrics, go to the grafana service. Set to
 # another OTLP gRPC endpoint to export elsewhere, or "" to turn export off.
 nightware_otlp_endpoint: http://grafana:4317
 

@@ -443,6 +443,9 @@ services:
     volumes:
       # Grafana's database and Prometheus', Tempo's and Loki's stores.
       - grafana-data:/data
+      # Nightware's dashboards (grafana/dashboards/*.json), in the Nightware folder.
+      - ./grafana/dashboards.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/nightware.yaml:ro
+      - ./grafana/dashboards:/otel-lgtm/nightware-dashboards:ro
     networks: [nightware]
 
   # ---------------------------------------------------- Nightware Graph façade

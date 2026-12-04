@@ -108,7 +108,8 @@ run it for you.
 3. `stalwart/configure.sh` runs Stalwart's first-start Bootstrap through the
    API and restarts the container. It then pre-creates alice and bob, creates
    the Keycloak OIDC directory and makes it the default, sets the trusted
-   network for iMIP, and finally reloads.
+   network for iMIP, points its metrics export at `NIGHTWARE_OTLP_ENDPOINT`,
+   and finally reloads.
 4. `nextcloud/configure.sh` installs the apps and runs the `occ` setup:
    user_oidc with bearer validation, Nextcloud Office on Collabora, mail
    through Stalwart, and rooms.
@@ -136,7 +137,7 @@ liveness healthcheck on `/healthz/live`. `/healthz` is readiness (every backend,
 | `NIGHTWARE_SSL_CERT_FILE` | `SSL_CERT_FILE` (trust for calls via the public URL) | `/certs/caddy-root.crt`; `/etc/ssl/certs/ca-certificates.crt` with a publicly trusted certificate |
 | `NIGHTMAIL_WEB_ORIGIN` | `Cors:AllowedOrigins:0` | `http://localhost:34572` |
 | `NIGHTWARE_RATE_LIMITING` | `RateLimiting:Enabled` | `true` |
-| `NIGHTWARE_OTLP_ENDPOINT` | `Telemetry:Otlp:Endpoint` | `http://grafana:4317` (the `grafana` service); empty turns export off |
+| `NIGHTWARE_OTLP_ENDPOINT` | `Telemetry:Otlp:Endpoint`; also Stalwart's metrics export (`stalwart/configure.sh`) | `http://grafana:4317` (the `grafana` service); empty turns export off |
 
 Every other key, production deployment, monitoring, backups and the runbook are in
 [`docs/operations/`](../docs/operations/README.md). Building images fills Docker's build cache;

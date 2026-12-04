@@ -32,6 +32,56 @@ admins. It signs in through Keycloak only (client `nightware-grafana`, the conso
 `nightware-global-admin` gets in, as a Grafana Admin. The local `admin` account
 (`GRAFANA_ADMIN_PASSWORD`) is break-glass, through the API; the login form is off.
 
+### The Nightware overview dashboard
+
+Grafana provisions **Dashboards → Nightware → Nightware overview** from
+`deploy/grafana/dashboards/nightware-overview.json` (provider `deploy/grafana/dashboards.yaml`,
+both mounted read-only into the `grafana` service). The file is the source of truth: Grafana will
+not save edits to it, so change the JSON (or save a copy under another name). It shows:
+
+| Row | What it shows | Source |
+|---|---|---|
+| Email volume | Sent, received, delivered to mailboxes, spam, bounced and deferred over the time range, then sent/received and delivery outcomes per 5 minutes, message size (average, p95), open connections | Stalwart |
+| Latency summary | One table: each component's average, p95 and request count over the time range: the Graph API, Stalwart's SMTP sessions and delivery attempts, and each backend client of the façade | Façade and Stalwart |
+| Graph API | Requests by status class, latency (average, p95), 5xx and throttled ratios, latency per route (variable `route`) and a per-route table | Façade |
+| Backends | Average and p95 latency, call rate and failures per backend client (variable `backend`): `Nightware.Jmap` is Stalwart, `IDavClient` Nextcloud, `Nightware.Keycloak.*` and `IKeycloakAdminClient` Keycloak | Façade |
+| Mail server performance | SMTP session time, queue-to-delivered time, delivery attempt time, HTTP request time, memory | Stalwart |
+| Façade runtime | Budget overruns, Polly retries and timeouts, CPU, memory, requests in flight, thread-pool queue | Façade |
+
+What the numbers mean:
+
+- **Sent** is `queue.authenticated-message-queued`: a message one of our users submitted
+  (authenticated SMTP, or JMAP from the façade's `sendMail`) or one of our services did
+  (Nextcloud's calendar invitations sign in as `__calendar__`), counted once however many
+  recipients it has. **Received** is `queue.message-queued`: a message another server handed us on
+  port 25, also once per message. Mail between two local users counts as sent, not received.
+  *Delivered to mailboxes* (`message-ingest.ham` + `.spam`) and the delivery outcomes
+  (`delivery.dsn-*`) count once per recipient, so a message to two local users adds 1 to Sent
+  and 2 to each of those (verified on Stalwart 1.1.0).
+- **Average** is exact (the histogram's sum over its count). **p95** is interpolated inside the
+  histogram's buckets. The façade's buckets are fine; Stalwart's are coarse (0.25 s, 0.5 s, 1 s,
+  5 s, ... for times; 1 kB, 10 kB, 100 kB, 1 MB, ... for sizes), so its p95 is an estimate.
+- Stalwart's **HTTP request time** includes long-lived JMAP push streams (the façade's change
+  stream holds one open), so it runs to tens of seconds. The per-call JMAP figure is the
+  façade's `Nightware.Jmap` backend client. Its **delivery time** (queued to done) is recorded in
+  whole seconds, so it shows queues and retries backing up, not sub-second speed. Neither is in
+  the summary table, where they would always read slow; both have panels in Stalwart's row.
+- Stalwart creates a counter at its first event, and Prometheus's series starts at that first
+  export's value, so the events in the first export after a Stalwart restart can be missed: a kind
+  of event that happens once after a restart reads 0 until it happens again.
+- Keycloak, Nextcloud, Caddy, Postgres and the admin console export no metrics of their own here;
+  the backends appear only as the façade's backend clients.
+
+### Stalwart metrics
+
+`stalwart/configure.sh` points Stalwart's OpenTelemetry metrics exporter (`x:Metrics`) at
+`NIGHTWARE_OTLP_ENDPOINT` over gRPC every 15 s (empty: off) and restarts Stalwart when that
+changes, because a reload does not start or stop the exporter. They arrive in Prometheus as
+`stalwart_*`, with `job="stalwart"`: counters end in `_total`, timings are `_seconds` histograms,
+sizes `_bytes` histograms (e.g. `stalwart_queue_message_queued_total`,
+`stalwart_smtp_request_time_seconds_bucket`). A counter or histogram appears only after its first
+event.
+
 Where to look: **Explore → Tempo** for a trace (search by `service.name = nightware-api`, or a
 `graph.request_id`), **Explore → Loki** with `{service_name="nightware-api"}`, and **Explore →
 Prometheus** for the metrics below (dots become underscores, e.g.
@@ -52,6 +102,9 @@ reports an error, NightMail shows the message; ask for the time and search logs/
 | `nightware.request.timeouts` (`Nightware.Api`) | `http.route`, `http.request.method` | Requests that overran the façade's budget (answered 503/504). |
 | `resilience.polly.strategy.events` (`Polly`) | `pipeline.name`, `event.name` (`OnRetry`, `OnTimeout`) | Adapter retries and per-attempt timeouts. |
 | `kestrel.active_connections`, `System.Runtime` GC/thread-pool | | Saturation. |
+| `stalwart_queue_authenticated_message_queued_total`, `stalwart_queue_message_queued_total` (Stalwart) | | Mail sent by our users, and received from other servers. |
+| `stalwart_message_ingest_{ham,spam}_total`, `stalwart_delivery_dsn_{success,temp_fail,perm_fail}_total` (Stalwart) | | Mailbox deliveries (and spam), and per-recipient delivery outcomes. |
+| `stalwart_{smtp,http}_request_time_seconds`, `stalwart_delivery_{attempt,total}_time_seconds`, `stalwart_message{,_authenticated}_size_bytes` (Stalwart) | | Stalwart's own timings and message sizes. |
 
 ## Alerts
 

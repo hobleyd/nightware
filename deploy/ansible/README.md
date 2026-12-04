@@ -48,7 +48,8 @@ Afterwards:
 
 ## Telemetry
 
-The façade exports over OTLP to the `grafana` service (`grafana/otel-lgtm`: an OpenTelemetry
-Collector, Prometheus, Tempo, Loki and Grafana). Set `nightware_otlp_endpoint` to send it to your
+The façade, and Stalwart's metrics, export over OTLP to the `grafana` service (`grafana/otel-lgtm`:
+an OpenTelemetry Collector, Prometheus, Tempo, Loki and Grafana), whose **Nightware overview**
+dashboard shows mail volume and each component's average and p95 latency. Set `nightware_otlp_endpoint` to send it to your
 own collector instead, or to `""` to turn export off. See
 [`docs/operations/monitoring.md`](../../docs/operations/monitoring.md).

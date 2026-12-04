@@ -1,0 +1,16 @@
+# Grafana dashboard provider for Nightware's own dashboards (docker-compose.yml
+# mounts this beside the otel-lgtm image's provider, and grafana/dashboards/ at
+# /otel-lgtm/nightware-dashboards). The files are the source of truth: edits made
+# in Grafana are not saved back; change the JSON here instead.
+apiVersion: 1
+
+providers:
+  - name: Nightware
+    type: file
+    folder: Nightware
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 60
+    options:
+      path: /otel-lgtm/nightware-dashboards
+      foldersFromFilesStructure: false

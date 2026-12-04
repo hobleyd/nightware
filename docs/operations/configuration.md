@@ -89,7 +89,7 @@ senders remain subject to it — see the [runbook](runbook.md#mail-sent-but-neve
 | `Cors:AllowedOrigins:N` | none | Exact origins of the NightMail web build. None → no cross-origin access. Compose: `NIGHTMAIL_WEB_ORIGIN`. |
 | `SecurityHeaders:HstsMaxAge` | `365.00:00:00` | HSTS on HTTPS requests; `00:00:00` disables. |
 | `Telemetry:ServiceName` | `nightware-api` | OpenTelemetry `service.name`. |
-| `Telemetry:Otlp:Endpoint` | empty (off) | OTLP collector; setting it turns on trace, metric and log export. Compose: `NIGHTWARE_OTLP_ENDPOINT`. |
+| `Telemetry:Otlp:Endpoint` | empty (off) | OTLP collector; setting it turns on trace, metric and log export. Compose: `NIGHTWARE_OTLP_ENDPOINT`, which `stalwart/configure.sh` also points Stalwart's metrics at. |
 | `Telemetry:Otlp:Protocol` | `Grpc` | `Grpc` (4317) or `HttpProtobuf` (4318). |
 | `OTEL_EXPORTER_OTLP_HEADERS` 🔒 (env only) | none | Collector authentication headers, read by the exporter itself. |
 

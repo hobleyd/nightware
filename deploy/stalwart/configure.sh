@@ -17,6 +17,7 @@
 #      for STALWART_ADMIN_ACCOUNTS
 #      Nextcloud's sending account (__calendar__) and its XOAUTH2 key, so
 #      invitations to other domains are relayed
+#      metrics pushed over OTLP to the façade's collector (NIGHTWARE_OTLP_ENDPOINT)
 #   6. mail claiming our domains only signed-in or from the trusted network;
 #      who may send to each group's list: the system Sieve scripts
 #      nightware-lists(-unauthenticated), run at RCPT (the console writes them);
@@ -344,6 +345,31 @@ if [[ "$(jq -S . <<<"$sasl_now")" != "$(jq -S . <<<"$SASL")" ]]; then
   call "$(jq -cn --argjson s "$SASL" '[["x:MtaStageAuth/set",{"update":{"singleton":{saslMechanisms:$s}}},"c"]]')" \
     | jq -e '.methodResponses[0][1].updated | has("singleton")' >/dev/null \
     || echo "Stalwart: WARNING could not offer XOAUTH2 on port 25; Nextcloud cannot sign in" >&2
+fi
+
+# ------------------------------------------------ 4f. metrics export
+# Stalwart pushes its metrics (mail queued, delivered and bounced, message sizes,
+# SMTP/HTTP/delivery timings) over OTLP gRPC to the collector the façade uses,
+# NIGHTWARE_OTLP_ENDPOINT (unset: the grafana service; empty: off). They land in
+# Prometheus as stalwart_* (docs/operations/monitoring.md), every 15 s. Verified
+# on 1.1.0: ReloadSettings does not start or stop the exporter, so a change
+# restarts Stalwart.
+OTLP="${NIGHTWARE_OTLP_ENDPOINT-http://grafana:4317}"
+if [[ -n "$OTLP" ]]; then
+  want_otel=$(jq -cn --arg u "$OTLP" '{"@type":"Grpc",url:$u,interval:15000}')
+else
+  want_otel='{"@type":"Disabled"}'
+fi
+have_otel=$(call '[["x:Metrics/get",{"ids":["singleton"],"properties":["openTelemetry"]},"g"]]' \
+  | jq -c '.methodResponses[0][1].list[0].openTelemetry | {"@type"} + (if ."@type" == "Disabled" then {} else {url,interval} end)')
+if [[ "$(jq -S . <<<"$have_otel")" != "$(jq -S . <<<"$want_otel")" ]]; then
+  log "Stalwart: metrics export ${have_otel} -> ${want_otel}"
+  if call "$(jq -cn --argjson o "$want_otel" '[["x:Metrics/set",{"update":{"singleton":{openTelemetry:$o}}},"c"]]')" \
+      | jq -e '.methodResponses[0][1].updated | has("singleton")' >/dev/null; then
+    RESTART_STALWART=1
+  else
+    echo "Stalwart: WARNING could not set its metrics export" >&2
+  fi
 fi
 
 # ----------------------------------------- 5. web admin sign-in (Keycloak)
