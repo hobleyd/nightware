@@ -25,6 +25,7 @@ public sealed class JmapMailSenderTests : IAsyncLifetime
         _jmap.On("Email/set", Created("email-set-created.json"), when: static a => a.ContainsKey("create"));
         StubDraft("""{"$draft":true,"$seen":true}""", """[{"name":"Alice Anderson","email":"alice@nightware.localhost"}]""");
         Submission(FakeJmapServer.Read("email-set-implicit-updated.json"));
+        Status("""{"bob@nightware.localhost":{"smtpReply":"250 2.1.5 Queued","delivered":"queued","displayed":"unknown"}}""");
         return ValueTask.CompletedTask;
     }
 
@@ -46,6 +47,12 @@ public sealed class JmapMailSenderTests : IAsyncLifetime
             ("Email/set", JsonNode.Parse(implicitEmailSet)!),
         ]);
 
+    /// <summary>The EmailSubmission/get that reads back the created submission's <c>deliveryStatus</c>.</summary>
+    private void Status(string deliveryStatus) =>
+        _jmap.On("EmailSubmission/get", $$$"""{"accountId":"c","state":"s","list":[{"id":"b","undoStatus":"final","deliveryStatus":{{{deliveryStatus}}}}],"notFound":[]}""");
+
+    private const string Refused = """{"smtpReply":"550 5.1.1 Mailbox does not exist","delivered":"no","displayed":"unknown"}""";
+
     private static DraftContent Content => new()
     {
         Subject = "Q2 numbers",
@@ -59,11 +66,83 @@ public sealed class JmapMailSenderTests : IAsyncLifetime
     {
         (await Sender().SendDraftAsync(Alice, DraftId, Ct)).IsSuccess.ShouldBeTrue();
 
-        _jmap.Requests().ShouldBe([["Email/get", "Mailbox/get", "Identity/get"], ["EmailSubmission/set"]]);
+        _jmap.Requests().ShouldBe([["Email/get", "Mailbox/get", "Identity/get"], ["EmailSubmission/set", "EmailSubmission/get"]]);
         var submit = _jmap.Single("EmailSubmission/set");
         submit["create"]!.ToJsonString().ShouldBe($$$"""{"send":{"identityId":"b","emailId":"{{{DraftJmapId}}}"}}""");
         submit["onSuccessUpdateEmail"]!.ToJsonString().ShouldBe("""{"#send":{"keywords/$draft":null,"keywords/$seen":true,"mailboxIds":{"e":true}}}""");
         submit.ContainsKey("onSuccessDestroyEmail").ShouldBeFalse();
+        _jmap.Single("EmailSubmission/get")["#ids"]!.ToJsonString()
+            .ShouldBe("""{"resultOf":"c0","name":"EmailSubmission/set","path":"/created/send/id"}""", "the delivery status is read in the same request");
+    }
+
+    [Fact]
+    public async Task A_draft_no_recipient_will_take_goes_back_to_drafts_and_the_refusal_is_returned()
+    {
+        Status("""{"davidh@sharpblue.org":""" + Refused + "}");
+        _jmap.On("Email/set", "{\"accountId\":\"c\",\"newState\":\"s\",\"updated\":{\"" + DraftJmapId + "\":null}}", when: static a => a.ContainsKey("update"));
+
+        var result = await Sender().SendDraftAsync(Alice, DraftId, Ct);
+
+        result.Error!.Kind.ShouldBe(ErrorKind.Validation);
+        result.Error.Code.ShouldBe("ErrorInvalidRecipients");
+        result.Error.Message.ShouldContain("davidh@sharpblue.org (550 5.1.1 Mailbox does not exist)");
+        var restore = _jmap.Calls()[^1];
+        restore.Method.ShouldBe("Email/set");
+        restore.Arguments["update"]!.ToJsonString().ShouldBe("{\"" + DraftJmapId + "\":{\"keywords/$draft\":true,\"mailboxIds\":{\"d\":true}}}");
+    }
+
+    [Fact]
+    public async Task Recipients_refused_beside_delivered_ones_get_a_non_delivery_report_in_the_inbox()
+    {
+        Status("""{"bob@nightware.localhost":{"smtpReply":"250 2.1.5 Queued","delivered":"queued","displayed":"unknown"},"davidh@sharpblue.org":""" + Refused + "}");
+        _jmap.On("Email/set", """{"accountId":"c","newState":"s","created":{"report":{"id":"r"}}}""", when: static a => a["create"]?.AsObject().ContainsKey("report") == true);
+
+        (await Sender().SendAsync(Alice, Content, saveToSentItems: true, Ct)).IsSuccess.ShouldBeTrue();
+
+        var report = _jmap.Calls()[^1].Arguments["create"]!["report"]!.AsObject();
+        report["mailboxIds"]!.ToJsonString().ShouldBe("""{"a":true}""");
+        report["keywords"]!.ToJsonString().ShouldBe("{}", "unread");
+        report["from"]!.ToJsonString().ShouldBe("""[{"name":"Mail Delivery System","email":"MAILER-DAEMON@nightware.localhost"}]""");
+        report["to"]![0]!["email"]!.GetValue<string>().ShouldBe("alice@nightware.localhost");
+        report["subject"]!.GetValue<string>().ShouldBe("Undeliverable: Q2 numbers");
+        var body = report["bodyValues"]!["text"]!["value"]!.GetValue<string>();
+        body.ShouldContain("davidh@sharpblue.org");
+        body.ShouldContain("550 5.1.1 Mailbox does not exist");
+        body.ShouldNotContain("bob@nightware.localhost");
+        _jmap.Calls().ShouldNotContain(c => c.Arguments.ContainsKey("destroy"), "the message went to bob");
+    }
+
+    [Fact]
+    public async Task SendMail_no_recipient_will_take_is_removed_from_sent_items_and_the_refusal_returned()
+    {
+        Status("""{"davidh@sharpblue.org":""" + Refused + "}");
+        _jmap.On("Email/set", """{"accountId":"c","newState":"s","destroyed":["bqaaaaam"]}""", when: static a => a.ContainsKey("destroy"));
+
+        var result = await Sender().SendAsync(Alice, Content, saveToSentItems: true, Ct);
+
+        result.Error!.Code.ShouldBe("ErrorInvalidRecipients");
+        _jmap.Calls()[^1].Arguments["destroy"]!.ToJsonString().ShouldBe("""["bqaaaaam"]""");
+        _jmap.Calls().ShouldNotContain(c => c.Arguments["create"] != null && c.Arguments["create"]!.AsObject().ContainsKey("report"));
+    }
+
+    [Fact]
+    public async Task SendMail_without_saving_that_no_recipient_will_take_is_still_refused_when_already_gone()
+    {
+        Submission("""{"accountId":"c","newState":"s","destroyed":["bqaaaaam"]}""");
+        Status("""{"davidh@sharpblue.org":""" + Refused + "}");
+        _jmap.On("Email/set", """{"accountId":"c","newState":"s","notDestroyed":{"bqaaaaam":{"type":"notFound"}}}""", when: static a => a.ContainsKey("destroy"));
+
+        (await Sender().SendAsync(Alice, Content, saveToSentItems: false, Ct)).Error!.Code.ShouldBe("ErrorInvalidRecipients");
+    }
+
+    [Fact]
+    public async Task A_sent_message_whose_status_cannot_be_read_is_still_sent()
+    {
+        _jmap.On("EmailSubmission/get", _ => [("error", JsonNode.Parse("""{"type":"invalidResultReference"}""")!)]);
+
+        (await Sender().SendDraftAsync(Alice, DraftId, Ct)).IsSuccess.ShouldBeTrue();
+
+        _jmap.Requests().Count.ShouldBe(2, "nothing is restored or reported");
     }
 
     [Fact]
@@ -130,7 +209,7 @@ public sealed class JmapMailSenderTests : IAsyncLifetime
     {
         (await Sender().SendAsync(Alice, Content, saveToSentItems: true, Ct)).IsSuccess.ShouldBeTrue();
 
-        _jmap.Requests().ShouldBe([["Mailbox/get", "Identity/get"], ["Email/set", "EmailSubmission/set"]]);
+        _jmap.Requests().ShouldBe([["Mailbox/get", "Identity/get"], ["Email/set", "EmailSubmission/set", "EmailSubmission/get"]]);
         var email = _jmap.Single("Email/set")["create"]!["message"]!.AsObject();
         email["mailboxIds"]!.ToJsonString().ShouldBe("""{"d":true}""");
         email["keywords"]!.ToJsonString().ShouldBe("""{"$draft":true,"$seen":true}""");

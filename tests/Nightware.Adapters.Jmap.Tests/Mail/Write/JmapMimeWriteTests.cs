@@ -82,7 +82,7 @@ public sealed class JmapMimeWriteTests : IAsyncLifetime
 
         (await sender.SendMimeAsync(Alice, Bytes(Mime), Ct)).IsSuccess.ShouldBeTrue();
 
-        _jmap.Requests()[^1].ShouldBe(["Email/import", "EmailSubmission/set"]);
+        _jmap.Requests()[^1].ShouldBe(["Email/import", "EmailSubmission/set", "EmailSubmission/get"]);
         var submission = _jmap.Single("EmailSubmission/set");
         submission["create"]!["send"]!.ToJsonString().ShouldBe("""{"identityId":"b","emailId":"#message"}""");
         submission["onSuccessUpdateEmail"]!["#send"]!["mailboxIds"]!.ToJsonString().ShouldBe("""{"e":true}""");
@@ -98,6 +98,18 @@ public sealed class JmapMimeWriteTests : IAsyncLifetime
 
         result.Error!.Kind.ShouldBe(ErrorKind.Forbidden);
         _jmap.Calls().ShouldNotContain(c => c.Method == "Email/import");
+    }
+
+    [Fact]
+    public async Task A_MIME_send_no_recipient_will_take_discards_the_stored_copy_and_is_refused()
+    {
+        _jmap.On("EmailSubmission/get", """{"accountId":"c","state":"s","list":[{"id":"b","undoStatus":"final","deliveryStatus":{"bob@nightware.localhost":{"smtpReply":"550 5.1.1 Mailbox does not exist","delivered":"no","displayed":"unknown"}}}],"notFound":[]}""");
+        _jmap.On("Email/set", """{"accountId":"c","oldState":"s2","newState":"s3","destroyed":["qnew"]}""");
+        var sender = new JmapMailSender(_jmap.Client(), _jmap.Blobs(), _jmap.Locator, _jmap.User, NullLogger<JmapMailSender>.Instance);
+
+        (await sender.SendMimeAsync(Alice, Bytes(Mime), Ct)).Error!.Code.ShouldBe("ErrorInvalidRecipients");
+
+        _jmap.Single("Email/set")["destroy"]!.ToJsonString().ShouldBe("""["qnew"]""");
     }
 
     [Fact]

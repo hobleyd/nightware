@@ -19,6 +19,12 @@ namespace Nightware.Adapters.Jmap.Mail.Write;
 /// Sent Items with <c>$draft</c> cleared (<c>onSuccessUpdateEmail</c>), or destroyed when it is not to be
 /// saved (<c>onSuccessDestroyEmail</c>). The envelope is left to the server, which derives it from the
 /// headers (Bcc included) and strips Bcc from what it delivers — verified on Stalwart v1.1.
+/// <para>
+/// Stalwart accepts a submission even when it refuses recipients (see <see cref="SubmissionDelivery"/>),
+/// so each submission also reads its <c>deliveryStatus</c>. When every recipient was refused nothing was
+/// sent: the message is put back as it was (a draft back in Drafts, a sendMail copy removed) and the
+/// refusal returned. When only some were, the send succeeds and a non-delivery report lands in the Inbox.
+/// </para>
 /// </summary>
 internal sealed partial class JmapMailSender(
     IJmapClient jmap,
@@ -30,8 +36,11 @@ internal sealed partial class JmapMailSender(
     private const string Message = "message";
     private const string Submission = "send";
     private const string NewIdentity = "identity";
+    private const string Report = "report";
 
-    private static readonly IReadOnlyList<string> DraftProperties = ["id", "from", "keywords", "mailboxIds"];
+    private static readonly IReadOnlyList<string> SubmissionProperties = ["id", "undoStatus", "deliveryStatus"];
+
+    private static readonly IReadOnlyList<string> DraftProperties = ["id", "from", "subject", "keywords", "mailboxIds"];
 
     public async Task<Result> SendDraftAsync(MailboxRef mailbox, MessageId draftId, CancellationToken cancellationToken)
     {
@@ -80,7 +89,20 @@ internal sealed partial class JmapMailSender(
         var submit = new JmapRequestBuilder();
         var submission = AddSubmission(submit, account.AccountId, jmapId, identity.Value, read.Value.Mailboxes, saveToSentItems: true);
         var submitted = await jmap.SendAsync(submit, cancellationToken).ConfigureAwait(false);
-        return submitted.IsSuccess ? Submitted(submitted.Value, submission) : submitted.Error;
+        var delivery = submitted.Bind(r => Submitted(r, submission));
+        if (!delivery.IsSuccess)
+        {
+            return delivery.Error;
+        }
+
+        if (delivery.Value.AllRefused)
+        {
+            await RestoreDraftAsync(account.AccountId, jmapId, read.Value.Mailboxes, cancellationToken).ConfigureAwait(false);
+            return delivery.Value.Refusal();
+        }
+
+        await ReportRefusalsAsync(account.AccountId, read.Value.Mailboxes, from, draft.Value.Subject, delivery.Value, cancellationToken).ConfigureAwait(false);
+        return Result.Success();
     }
 
     public async Task<Result> SendAsync(MailboxRef mailbox, DraftContent content, bool saveToSentItems, CancellationToken cancellationToken)
@@ -156,13 +178,7 @@ internal sealed partial class JmapMailSender(
             return created.Error;
         }
 
-        var outcome = Submitted(sent.Value, submission);
-        if (!outcome.IsSuccess && created.Value.Id is { } stored)
-        {
-            await DiscardAsync(accountId, stored, cancellationToken).ConfigureAwait(false);
-        }
-
-        return outcome;
+        return await SettleAsync(sent.Value, submission, accountId, created.Value.Id, read.Value.Mailboxes, from, content.Subject, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -230,13 +246,32 @@ internal sealed partial class JmapMailSender(
             return created.Error;
         }
 
-        var outcome = Submitted(sent.Value, submission);
-        if (!outcome.IsSuccess && created.Value.Id is { } stored)
+        return await SettleAsync(
+            sent.Value, submission, accountId, created.Value.Id, read.Value.Mailboxes, prepared.Value.From, prepared.Value.Message.Subject, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The outcome of a create-and-submit request. A message that was not sent to anyone (submission
+    /// refused, or every recipient refused) is removed from the store, so it shows neither in Drafts nor
+    /// in Sent Items; the caller still has what it sent.
+    /// </summary>
+    private async Task<Result> SettleAsync(
+        JmapResponse response, SubmissionCalls submission, string accountId, string? storedId, IReadOnlyList<Mailbox> mailboxes,
+        EmailAddress from, string? subject, CancellationToken cancellationToken)
+    {
+        var delivery = Submitted(response, submission);
+        if (!delivery.IsSuccess || delivery.Value.AllRefused)
         {
-            await DiscardAsync(accountId, stored, cancellationToken).ConfigureAwait(false);
+            if (storedId is not null)
+            {
+                await DiscardAsync(accountId, storedId, cancellationToken).ConfigureAwait(false);
+            }
+
+            return delivery.IsSuccess ? delivery.Value.Refusal() : delivery.Error;
         }
 
-        return outcome;
+        await ReportRefusalsAsync(accountId, mailboxes, from, subject, delivery.Value, cancellationToken).ConfigureAwait(false);
+        return Result.Success();
     }
 
     /// <summary>The identity sending as <paramref name="from"/>, created for the mailbox's own address when it has none.</summary>
@@ -269,11 +304,15 @@ internal sealed partial class JmapMailSender(
         request.Add(JmapMethods.MailboxGet, WriteMailboxes.GetAll(accountId)),
         request.Add(JmapMethods.IdentityGet, new GetRequest(accountId)));
 
-    private static JmapCall<SetResponse<EmailSubmission>> AddSubmission(
+    /// <summary>
+    /// The submission, and an <c>EmailSubmission/get</c> of what it created (back-referenced, same request)
+    /// for its per-recipient <c>deliveryStatus</c>.
+    /// </summary>
+    private static SubmissionCalls AddSubmission(
         JmapRequestBuilder request, string accountId, string emailId, string identityId, IReadOnlyList<Mailbox> mailboxes, bool saveToSentItems)
     {
         var onSuccess = $"#{Submission}";
-        return request.Add(JmapMethods.EmailSubmissionSet, new EmailSubmissionSetRequest(accountId)
+        var set = request.Add(JmapMethods.EmailSubmissionSet, new EmailSubmissionSetRequest(accountId)
         {
             Create = new Dictionary<string, EmailSubmission>(StringComparer.Ordinal)
             {
@@ -284,6 +323,11 @@ internal sealed partial class JmapMailSender(
                 : null,
             OnSuccessDestroyEmail = saveToSentItems ? null : [onSuccess],
         });
+        var status = request.Add(
+            JmapMethods.EmailSubmissionGet,
+            new GetRequest(accountId) { Properties = SubmissionProperties },
+            set.Ref("ids", $"/created/{Submission}/id"));
+        return new SubmissionCalls(set, status);
     }
 
     /// <summary>Files a sent message: into Sent Items (when the mailbox has one), no longer a draft, read.</summary>
@@ -301,24 +345,86 @@ internal sealed partial class JmapMailSender(
     }
 
     /// <summary>
-    /// The submission's outcome. Once it is accepted the message is on its way, so a failure to file it
-    /// afterwards is logged, not returned: an error would make the user send it again.
+    /// The submission's outcome: an error when the server refused it, else which recipients it refused.
+    /// Once it is accepted the message is on its way, so a failure to file it afterwards, or to read its
+    /// delivery status, is logged, not returned: an error would make the user send it again.
     /// </summary>
-    private Result Submitted(JmapResponse response, JmapCall<SetResponse<EmailSubmission>> submission)
+    private Result<SubmissionDelivery> Submitted(JmapResponse response, SubmissionCalls submission)
     {
-        var submitted = response.Get(submission).Bind(s => s.Created(Submission));
+        var submitted = response.Get(submission.Set).Bind(s => s.Created(Submission));
         if (!submitted.IsSuccess)
         {
             return submitted.Error;
         }
 
-        var filed = response.GetAdditional(submission, JmapMethods.EmailSet).Then(s => s.AllSucceeded());
+        var filed = response.GetAdditional(submission.Set, JmapMethods.EmailSet).Then(s => s.AllSucceeded());
         if (!filed.IsSuccess)
         {
             LogNotFiled(logger, filed.Error!.Message);
         }
 
-        return Result.Success();
+        var status = response.Get(submission.Status);
+        if (!status.IsSuccess)
+        {
+            LogNoDeliveryStatus(logger, status.Error!.Message);
+            return SubmissionDelivery.Accepted;
+        }
+
+        return status.Value.List is [var created, ..] ? SubmissionDelivery.Of(created) : SubmissionDelivery.Accepted;
+    }
+
+    /// <summary>
+    /// Undoes the server's filing of a draft nobody received (<c>onSuccessUpdateEmail</c> ran, since the
+    /// submission was created): back in Drafts and a draft again, so it can be corrected and resent.
+    /// </summary>
+    private async Task RestoreDraftAsync(string accountId, string emailId, IReadOnlyList<Mailbox> mailboxes, CancellationToken cancellationToken)
+    {
+        var patch = new Patch().SetEntry("keywords", Keywords.Draft, true);
+        if (WriteMailboxes.IdOfRole(mailboxes, MailboxRoles.Drafts) is { } drafts)
+        {
+            patch.Set("mailboxIds", new JsonObject { [drafts] = true });
+        }
+
+        var request = new JmapRequestBuilder();
+        var set = request.Add(JmapMethods.EmailSet, new SetRequest<Email>(accountId)
+        {
+            Update = new Dictionary<string, PatchObject>(StringComparer.Ordinal) { [emailId] = patch.Build() },
+        });
+        var response = await jmap.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        var restored = response.Bind(r => r.Get(set)).Then(s => s.Updated(emailId));
+        if (!restored.IsSuccess)
+        {
+            LogNotRestored(logger, restored.Error!.Message);
+        }
+    }
+
+    /// <summary>Files a non-delivery report for recipients refused when others were not; logged, not returned, if that fails.</summary>
+    private async Task ReportRefusalsAsync(
+        string accountId, IReadOnlyList<Mailbox> mailboxes, EmailAddress from, string? subject, SubmissionDelivery delivery, CancellationToken cancellationToken)
+    {
+        if (delivery.Refused.Count == 0)
+        {
+            return;
+        }
+
+        LogPartlyRefused(logger, delivery.Refused.Count, delivery.Recipients);
+        if (WriteMailboxes.IdOfRole(mailboxes, MailboxRoles.Inbox) is not { } inbox)
+        {
+            LogNotReported(logger, "the mailbox has no Inbox");
+            return;
+        }
+
+        var request = new JmapRequestBuilder();
+        var set = request.Add(JmapMethods.EmailSet, new SetRequest<Email>(accountId)
+        {
+            Create = new Dictionary<string, Email>(StringComparer.Ordinal) { [Report] = delivery.Report(inbox, from, subject) },
+        });
+        var response = await jmap.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        var reported = response.Bind(r => r.Get(set)).Bind(s => s.Created(Report));
+        if (!reported.IsSuccess)
+        {
+            LogNotReported(logger, reported.Error!.Message);
+        }
     }
 
     private async Task DiscardAsync(string accountId, string emailId, CancellationToken cancellationToken)
@@ -327,7 +433,8 @@ internal sealed partial class JmapMailSender(
         var set = request.Add(JmapMethods.EmailSet, new SetRequest<Email>(accountId) { Destroy = [emailId] });
         var response = await jmap.SendAsync(request, cancellationToken).ConfigureAwait(false);
         var destroyed = response.Bind(r => r.Get(set)).Then(s => s.Destroyed(emailId));
-        if (!destroyed.IsSuccess)
+        // Not found: already gone (onSuccessDestroyEmail ran for a submission whose recipients were all refused).
+        if (!destroyed.IsSuccess && destroyed.Error!.Kind != ErrorKind.NotFound)
         {
             LogNotDiscarded(logger, destroyed.Error!.Message);
         }
@@ -338,6 +445,21 @@ internal sealed partial class JmapMailSender(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "A message whose submission failed could not be removed from Drafts: {Reason}")]
     private static partial void LogNotDiscarded(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A message was sent but its delivery status could not be read: {Reason}")]
+    private static partial void LogNoDeliveryStatus(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A draft no recipient would take could not be put back in Drafts: {Reason}")]
+    private static partial void LogNotRestored(ILogger logger, string reason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The mail server refused {Refused} of a message's {Recipients} recipients")]
+    private static partial void LogPartlyRefused(ILogger logger, int refused, int recipients);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A non-delivery report could not be filed: {Reason}")]
+    private static partial void LogNotReported(ILogger logger, string reason);
+
+    /// <summary>An <c>EmailSubmission/set</c> and the <c>EmailSubmission/get</c> reading back its delivery status.</summary>
+    private sealed record SubmissionCalls(JmapCall<SetResponse<EmailSubmission>> Set, JmapCall<GetResponse<EmailSubmission>> Status);
 
     private sealed record SendContext(JmapCall<GetResponse<Mailbox>> Mailboxes, JmapCall<GetResponse<Identity>> Identities)
     {

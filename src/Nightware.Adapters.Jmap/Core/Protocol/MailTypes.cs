@@ -338,7 +338,8 @@ internal sealed record SubmissionAddress(string Email)
 
 internal sealed record Envelope(SubmissionAddress MailFrom, IReadOnlyList<SubmissionAddress> RcptTo);
 
-internal sealed record DeliveryStatus(string Smtp, string Delivered, string Displayed);
+/// <summary>One recipient's outcome (RFC 8621 §7): <c>delivered</c> is <c>queued</c>, <c>yes</c>, <c>no</c> or <c>unknown</c>.</summary>
+internal sealed record DeliveryStatus(string? SmtpReply, string? Delivered, string? Displayed);
 
 /// <summary>A JMAP EmailSubmission (RFC 8621 §7).</summary>
 internal sealed record EmailSubmission
