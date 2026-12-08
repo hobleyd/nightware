@@ -102,7 +102,7 @@ public sealed class ClassifyInboundMessage(ISecretSealer sealer, IMessageClassif
         return (Decide(config, verdict.Value), null);
     }
 
-    internal static SpamHookDecision Decide(SpamHookConfig config, MessageVerdict verdict)
+    public static SpamHookDecision Decide(SpamHookConfig config, MessageVerdict verdict)
     {
         double p = Math.Clamp(verdict.Confidence, 0, 1);
         bool junk = SpamCategories.IsJunk(verdict.Category) && p >= config.JunkAbove;

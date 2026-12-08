@@ -556,7 +556,9 @@ replaces Talk's default public STUN server with ours.
 | Clients and Janus (media) | TURN at `${TALK_TURN_HOST}:3478` (Janus: `talk:3478`, its own container) | `talk:turn:add` / `talk:stun:add`; `TALK_TURN_SECRET` |
 | Nextcloud (start/stop a recording, signed) | `TALK_RECORDING_URL` (`http://talk-recording:1234`) | app config `spreed recording_servers` (Talk has no occ command for it); the shared `TALK_RECORDING_SECRET` |
 | The recording server (status, upload) and its Firefox (the call page) | `https://${PUBLIC_HOST}/cloud`, through Caddy's alias | its `NC_DOMAIN`; it joins the call on the signaling server as an internal client (`TALK_INTERNAL_SECRET`) |
-| Nextcloud (a recording's transcript and summary) | `${NEXTCLOUD_AI_TRANSCRIPTION_URL:-$NEXTCLOUD_AI_URL}/audio/transcriptions`, and `${NEXTCLOUD_AI_URL}/chat/completions` | integration_openai, `NEXTCLOUD_AI_*` |
+| Nextcloud (a recording's transcript and summary) | the transcription server's `audio/transcriptions`, and the AI service's `chat/completions` | integration_openai: the console's AI page, or `NEXTCLOUD_AI_*` |
+| Stalwart (each inbound message from outside `DOCKER_SUBNET`, without a licence) | `http://nightware-admin:8080/internal/spam-hook` (never through Caddy, which answers `/console/internal/*` with 404) | the console's AI page writes the `x:MtaHook`; `Ai__SpamHookUrl`, `Ai__SkipNetworks__0` |
+| The console (classifying a message) | the AI service: Ollama `/api/chat`, `…/chat/completions`, Anthropic `/v1/messages`, Gemini `generateContent`, or Jev `/v1/systemone` (laya-mlx) | the console's AI page (ADR 0010) |
 
 - Talk signs each room notification with the URL Nextcloud believes it has:
   the public one for requests through Caddy, `http://nextcloud/` for the
@@ -633,9 +635,13 @@ replaces Talk's default public STUN server with ours.
   formats are ogg, ogv, mp4, webm and mkv.) Talk still says "video recording" in the
   chat. Firefox still renders the call, so the saving is the encode and the
   file, not the browser.
-- **Transcripts.** With `NEXTCLOUD_AI_URL` or `NEXTCLOUD_AI_TRANSCRIPTION_URL`
-  set, `configure.sh` enables `integration_openai` as Nextcloud's
-  speech-to-text provider and turns on Talk's `call_recording_transcription`.
+- **Transcripts.** The admin console's AI page (`/console/ai`, ADR 0010)
+  sets the transcription server and the summary model; `configure.sh` only
+  installs `integration_openai` (disabled) and keeps `core:text2speech` off.
+  With `NEXTCLOUD_AI_URL` or `NEXTCLOUD_AI_TRANSCRIPTION_URL` set instead,
+  `configure.sh` writes them on every run (they win over the page), enables
+  `integration_openai` as Nextcloud's speech-to-text provider and turns on
+  Talk's `call_recording_transcription`.
   Once a recording is stored, Talk queues a `core:audio2text` task.
   Nextcloud's cron (every 5 minutes) runs it, sending the whole file to
   `audio/transcriptions` with `NEXTCLOUD_AI_TRANSCRIPTION_MODEL`. The
@@ -645,8 +651,17 @@ replaces Talk's default public STUN server with ours.
   With `NEXTCLOUD_AI_SUMMARY_MODEL` it also summarises through
   `chat/completions` on `NEXTCLOUD_AI_URL`. Image, speech and translation
   providers stay off, and so does the `core:text2speech` task type, which the
-  app registers regardless. Without either URL the app is disabled: its
-  built-in URL is OpenAI's.
+  app registers regardless. Until the page or the variables configure it the
+  app stays disabled: its built-in URL is OpenAI's.
+- **Spam and phishing.** The same page sets the AI service the mail server
+  classifies inbound mail with: Stalwart's own AI stage when it has an
+  Enterprise licence, otherwise the console's spam hook, which adds
+  `X-Nightware-AI` (each mailbox's Nightware Sieve script files `junk=yes`
+  into Junk) and can refuse confident phishing at SMTP. The service URL is as
+  the containers reach it (`http://host.docker.internal:11434` for Ollama on
+  the Docker host). Mailboxes created after the settings were applied file
+  junk once their owner saves a rule or reply, or the settings are applied
+  again.
 - **The transcription server must take webm and Ogg**, since Talk sends the
   recording as stored and `integration_openai` labels it `file.mp3`. OpenAI
   and Whisper servers do (speaches 0.8.3 transcribed the webm correctly).

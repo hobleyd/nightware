@@ -50,7 +50,7 @@ each backend holds its own part, the page reads both and shows drift.
 | Part | Record |
 |---|---|
 | Spam model (native) | Stalwart `x:AiModel` named `nightware` + `x:SpamAi` |
-| Spam model (CE fallback) | Stalwart `x:MtaHook` described `nightware-ai`; its config is sealed in the hook's `httpHeaders` (D4) |
+| Spam model (CE fallback) | Stalwart `x:MtaHook` carrying `X-Nightware-Ai-Config` (it has no name; the header is how the console knows its own), with the config sealed in it (D4) |
 | Recording summaries and transcripts | Nextcloud `integration_openai` admin config + `spreed` `call_recording_*` |
 
 The form has one **AI service** (kind, base URL as the containers reach it,
@@ -99,8 +99,10 @@ own subnet (`Ai__SkipNetworks`). Headers that arrive with the message are left
 as they are: a sender who forges `junk=yes` only files their own mail into
 Junk. laya-mlx answers a Jev `choice` with probabilities; an impersonation and a
 credential-request signal both at 0.8 or more make the verdict `phishing`.
-Verified on the dev stack: Stalwart calls the hook from outside the subnet
-with the sealed header, and not from inside it.
+Verified on the dev stack: Stalwart calls the hook from outside the subnet,
+sending the configured header (a test value that does not unseal, so the
+console answered `accept` unchanged), and not from inside it (one call for
+three messages). The sealed path from a real Apply was not exercised live.
 
 ### D4 — The hook's config rides with the call
 The console seals `{kind, url, model, apiKey, thresholds}` with Data Protection

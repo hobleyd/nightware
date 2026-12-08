@@ -112,3 +112,20 @@ public sealed class SpamHookEndpointTests : IAsyncDisposable
         notice.ShouldContain("retry: dan@acme.example");
     }
 }
+
+public sealed class AiOptionsBindingTests
+{
+    [Fact]
+    public async Task The_hook_url_and_the_networks_it_skips_bind_from_configuration_as_compose_sets_them()
+    {
+        await using var host = new ConsoleHost();
+        host.Settings["Ai:SpamHookUrl"] = "http://nightware-admin:8080/internal/spam-hook";
+        host.Settings["Ai:SkipNetworks:0"] = "172.31.250.0/24";
+        host.Settings["Ai:SkipNetworks:1"] = "10.8.0.0/16";
+
+        AiOptions options = host.Services.GetRequiredService<AiOptions>();
+
+        options.SpamHookUrl.ShouldBe(new Uri("http://nightware-admin:8080/internal/spam-hook"));
+        options.SkipNetworks.ShouldBe(["172.31.250.0/24", "10.8.0.0/16"]);
+    }
+}

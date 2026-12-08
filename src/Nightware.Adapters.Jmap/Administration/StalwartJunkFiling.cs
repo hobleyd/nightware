@@ -72,7 +72,7 @@ internal sealed partial class StalwartJunkFiling(IStalwartManagementClient manag
     /// Rewrites the script from what it holds. While it is absent or inactive Stalwart's <c>VacationResponse</c> decides the
     /// automatic reply, so that reply is carried over, as the rule store does: turning junk filing on never changes a reply.
     /// </summary>
-    private static async Task<Result> SaveAsync(IJmapClient jmap, NightwareSieve sieve, JmapAccount account, LoadedFilter loaded, CancellationToken cancellationToken)
+    internal static async Task<Result> SaveAsync(IJmapClient jmap, NightwareSieve sieve, JmapAccount account, LoadedFilter loaded, CancellationToken cancellationToken)
     {
         FilterState state = loaded.State;
         if (!loaded.Exists || !loaded.IsActive)
@@ -106,7 +106,7 @@ internal sealed partial class StalwartJunkFiling(IStalwartManagementClient manag
                 return page.Error;
             }
 
-            users.AddRange(page.Value.List.Where(static a => a.Type == "User" && !string.IsNullOrEmpty(a.EmailAddress)));
+            users.AddRange(page.Value.List.Where(static a => a.Type is "User" or "Group" && !string.IsNullOrEmpty(a.EmailAddress)));
             if (page.Value.Count == 0 || page.Value.Count < (page.Value.Limit ?? PageSize))
             {
                 break;

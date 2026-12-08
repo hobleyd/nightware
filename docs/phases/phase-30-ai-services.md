@@ -37,8 +37,24 @@ the console's Nextcloud credential.
 
 ## Verified on the dev stack (2026-12-08)
 - The hook as `StalwartMailAi` writes it is accepted; Stalwart calls it from a
-  client outside `DOCKER_SUBNET` with the header, and the console answers
-  `accept` (fail open) when the header does not unseal.
+  client outside `DOCKER_SUBNET` with the header (not from inside it), and the
+  console answers `accept` (fail open) when the header does not unseal.
+- `x:MtaHook/get` and `x:AiModel/get` without ids list every object.
+- `AiMessageClassifier` against the live models
+  (`LiveClassifierTests`, opt-in with `NIGHTWARE_AI_OLLAMA_URL` /
+  `NIGHTWARE_AI_JEV_URL`):
+
+  | Message | gemma4:26b (Ollama) | laya-mlx (Jev) |
+  |---|---|---|
+  | PayPal lookalike asking for card details | phishing 1.00, refused | phishing 0.80, Junk |
+  | GitHub password reset | transactional 1.00 | **phishing 0.91, Junk** |
+  | Hetzner invoice | transactional 1.00 | transactional 0.47 |
+  | Newsletter with unsubscribe | newsletter 1.00 | legitimate 0.51 |
+  | Colleague asking about lunch | legitimate 1.00 | legitimate 0.96 |
+
+  gemma answers 1.00 for everything, so its confidence carries no signal; the
+  hook has no SPF/DKIM results, which is what would tell a real github.com
+  reset from a lookalike.
 - The Sieve junk test compiles and files `junk=yes` into Junk; `junk=no` stays.
 - Ollama `/api/chat` with the schema answers `phishing`, 0.99 for the probe
   sample (gemma4:26b; 7 s of a cold 8.7 s was loading the model, so requests

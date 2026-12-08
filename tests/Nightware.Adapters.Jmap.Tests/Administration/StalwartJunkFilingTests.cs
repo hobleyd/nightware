@@ -29,19 +29,20 @@ public sealed class StalwartJunkFilingTests : IAsyncDisposable
     public void Is_registered_as_the_port() => Filing.ShouldBeOfType<StalwartJunkFiling>();
 
     [Fact]
-    public async Task Users_with_their_own_filter_are_named_and_left_alone_and_groups_are_skipped()
+    public async Task Mailboxes_with_their_own_filter_are_named_and_left_alone_and_shared_mailboxes_are_visited()
     {
         _host.Stub("x:Account/query", StalwartManagementTestHost.AccountPage(
             """{"id":"a1","@type":"User","name":"carol","emailAddress":"carol@acme.example"}""",
-            """{"id":"g1","@type":"Group","name":"staff","emailAddress":"staff@acme.example"}"""));
+            """{"id":"g1","@type":"Group","name":"desk","emailAddress":"desk@acme.example"}""",
+            """{"id":"x1","@type":"User","name":"no-address"}"""));
         _host.Stub("SieveScript/get", """[["SieveScript/get",{"accountId":"a1","state":"s","list":[{"id":"s1","name":"my-filter","blobId":"b1","isActive":true}],"notFound":[]},"c0"]]""");
 
         JunkFilingReport report = (await Filing.EnsureAllAsync(Ct)).Value;
 
         report.Ensured.ShouldBe(0);
-        report.OwnFilter.ShouldBe(["carol@acme.example"]);
+        report.OwnFilter.ShouldBe(["carol@acme.example", "desk@acme.example"]);
         report.Failed.ShouldBeEmpty();
-        _host.Calls("SieveScript/get").ShouldHaveSingleItem()[1]!["accountId"]!.GetValue<string>().ShouldBe("a1");
+        _host.Calls("SieveScript/get").Select(c => c[1]!["accountId"]!.GetValue<string>()).ShouldBe(["a1", "g1"]);
         _host.Calls("SieveScript/set").ShouldBeEmpty();
     }
 
