@@ -90,6 +90,14 @@ the console's Nextcloud credential.
   hook's `addHeader` lands after the message's own headers; `changeHeader` with
   an empty value deletes a forged `X-Nightware-AI`, two of them when sent last
   index first. All probes reverted.
+- End to end on 1.99 (API and console rebuilt): a lookalike PayPal message to
+  alice and bob from outside the stack; alice's Graph `threatSubmission` (201)
+  marked hers `$phishing` in Junk and logged `threat.reported` with reporter,
+  `Message-ID` and sender; the console's account found both of bob's copies by
+  sender and window; moving bob's copy to Junk as the console worked and added no
+  mark; alice's Graph move back to the Inbox cleared `$phishing`. Test messages
+  deleted. The console pages themselves were not clicked through (sign-in needs
+  an OTP).
 
 Not verified live: the periodic sweep against Stalwart (the sweep's write is
 the Apply path's, verified above), Stalwart's native AI stage (needs an Enterprise licence),

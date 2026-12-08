@@ -230,7 +230,12 @@ internal sealed partial class StalwartReportedThreats(IStalwartManagementClient 
         return new CampaignRemoval(moved, failed);
     }
 
-    /// <summary>The Email/query filter for <paramref name="match"/>: by Message-ID or sender and subject near the report, or a domain's last week.</summary>
+    /// <summary>
+    /// The Email/query filter for <paramref name="match"/>: a domain's mail of the last week, or the sender's mail within a
+    /// week of the report, which <see cref="IsCopy"/> then narrows to the same Message-ID or the same subject. Stalwart
+    /// 1.1.0 does not match <c>Message-ID</c> in a <c>header</c> condition (it matches <c>Subject</c>; verified), so the
+    /// Message-ID is compared here; only without a sender is the header condition tried.
+    /// </summary>
     internal static EmailFilter Filter(CampaignMatch match, DateTimeOffset now)
     {
         if (match.IsDomain)
@@ -238,22 +243,13 @@ internal sealed partial class StalwartReportedThreats(IStalwartManagementClient 
             return new EmailFilter { From = match.FromDomain, After = now - CampaignMatch.Window };
         }
 
-        var either = new List<EmailFilter>();
-        if (!string.IsNullOrWhiteSpace(match.InternetMessageId))
+        if (string.IsNullOrWhiteSpace(match.FromAddress))
         {
-            either.Add(new EmailFilter { Header = ["Message-ID", match.InternetMessageId] });
+            return new EmailFilter { Header = ["Message-ID", match.InternetMessageId!] };
         }
 
-        if (!string.IsNullOrWhiteSpace(match.FromAddress) && !string.IsNullOrWhiteSpace(match.Subject))
-        {
-            DateTimeOffset around = match.Around ?? now;
-            either.Add(EmailFilter.And(
-                new EmailFilter { From = match.FromAddress },
-                new EmailFilter { Subject = match.Subject },
-                new EmailFilter { After = around - CampaignMatch.Window, Before = around + CampaignMatch.Window }));
-        }
-
-        return either.Count == 1 ? either[0] : EmailFilter.Or(either);
+        DateTimeOffset around = match.Around ?? now;
+        return new EmailFilter { From = match.FromAddress, After = around - CampaignMatch.Window, Before = around + CampaignMatch.Window };
     }
 
     /// <summary>
@@ -273,8 +269,9 @@ internal sealed partial class StalwartReportedThreats(IStalwartManagementClient 
             return true;
         }
 
-        return string.Equals(from, match.FromAddress, StringComparison.OrdinalIgnoreCase)
-            && string.Equals(email.Subject?.Trim(), match.Subject?.Trim(), StringComparison.Ordinal);
+        return match.Subject is not null
+            && string.Equals(from, match.FromAddress, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(email.Subject?.Trim(), match.Subject.Trim(), StringComparison.Ordinal);
     }
 
     private async Task<Result<IReadOnlyList<CampaignCopy>>> CopiesAsync(JmapAccount account, string address, CampaignMatch match, EmailFilter filter, CancellationToken cancellationToken)

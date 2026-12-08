@@ -191,8 +191,10 @@ move alone.
 - *Sent as your own domains:* a report whose From is one of the deployment's
   domains (or a subdomain) and did not pass DMARC is listed first.
 - *Remove from mailboxes:* the copies of a report (same `Message-ID`, or the
-  same sender address and subject within 7 days of it, compared exactly after
-  the server's text search) or a sender domain's mail of the last 7 days, in
+  same sender address and subject within 7 days of it). The server is asked
+  for the sender's mail within 7 days of the report and both are compared
+  here: Stalwart 1.1.0 never matches `Message-ID` in a `header` condition
+  (verified; it does match `Subject`) or a sender domain's mail of the last 7 days, in
   every mailbox the admin may act on. The page lists them; confirming finds
   them again and moves those in the Inbox or another folder to Junk. Junk,
   Deleted Items, Sent and Drafts are left alone; nothing is deleted or marked

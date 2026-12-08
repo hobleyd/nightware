@@ -184,8 +184,9 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
         copies.Movable.ShouldBe(2);
         copies.Mailboxes.ShouldBe(1);
         var filter = _host.Calls("Email/query").ShouldHaveSingleItem()[1]!["filter"]!;
-        filter["operator"]!.GetValue<string>().ShouldBe("OR");
-        filter["conditions"]![0]!["header"]!.AsArray().Select(static h => h!.GetValue<string>()).ShouldBe(["Message-ID", "m1@paypa1.example"]);
+        filter["from"]!.GetValue<string>().ShouldBe("x@paypa1.example");
+        filter["after"].ShouldNotBeNull();
+        filter["subject"].ShouldBeNull();
     }
 
     [Theory]
@@ -205,6 +206,8 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
         filter.From.ShouldBe("paypa1.example");
         filter.After.ShouldBe(now - CampaignMatch.Window);
         StalwartReportedThreats.Filter(new CampaignMatch { InternetMessageId = "m" }, now).Header.ShouldBe(["Message-ID", "m"]);
+        EmailFilter near = StalwartReportedThreats.Filter(new CampaignMatch { InternetMessageId = "m", FromAddress = "x@y.example", Around = now }, now);
+        (near.From, near.After, near.Before).ShouldBe(("x@y.example", now - CampaignMatch.Window, now + CampaignMatch.Window));
     }
 
     [Fact]
