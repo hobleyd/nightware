@@ -3424,7 +3424,7 @@
       "lib/data/datasources/remote/graph_api_datasource_impl.dart:2650",
       "lib/data/datasources/remote/graph_api_datasource_impl.dart:2692"
     ],
-    "notes": "Absolute URL https://graph.microsoft.com/beta/security/threatSubmission/emailThreats. The message is named by messageUrl, an absolute Graph BETA URL whose host is hardcoded to graph.microsoft.com and whose user segment is the directory id (own mailbox, from GET /me?$select=id,mail,userPrincipalName) or the shared mailbox address. The server must parse users/{id}/messages/{id} out of it. Submitted BEFORE the junk move (move changes the Graph id). Response body ignored. Microsoft-only in the client (needs ThreatSubmission.ReadWrite); likely gated off for Nightware accounts."
+    "notes": "Absolute URL https://graph.microsoft.com/beta/security/threatSubmission/emailThreats. The message is named by messageUrl, an absolute Graph BETA URL whose host is hardcoded to graph.microsoft.com and whose user segment is the directory id (own mailbox, from GET /me?$select=id,mail,userPrincipalName) or the shared mailbox address. The server must parse users/{id}/messages/{id} out of it. Submitted BEFORE the junk move (move changes the Graph id). Response body ignored. Microsoft-only in the client (needs ThreatSubmission.ReadWrite); gated off for Nightware accounts today. Nightware implements it (ADR 0010 D6): the message is moved into Junk (spam, phishing, malware) or the Inbox (notJunk) as the caller, which trains Stalwart's spam classifier; status is succeeded, not pending, since the move is done before the answer."
   },
   {
     "id": "batch.post",

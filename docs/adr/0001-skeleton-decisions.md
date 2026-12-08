@@ -193,8 +193,10 @@ anything contradictory in `architecture.md` or the phase docs.
     implemented for Nextcloud links on the hosts the server advertises in
     discovery (`filesBaseUrls`); any other link is 404. `/content` answers 302
     to a self-authorising download URL (§39, its own key purpose, bound to
-    GET + share id + format, 5 minutes or the token's expiry). Threat
-    submission stays a 501 stub.
+    GET + share id + format, 5 minutes or the token's expiry). *Amended (ADR
+    0010 D6):* threat submission is implemented: the reported message is moved
+    into Junk (or the Inbox for `notJunk`) as the caller, which trains
+    Stalwart's spam classifier.
 
 ### Domain file ownership during the parallel phases
 `Kernel/*` and every port interface: frozen (coordinator only).

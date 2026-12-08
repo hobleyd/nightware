@@ -221,11 +221,12 @@ what a fix needs. Ordered by impact within each section.
   which Collabora would call back on the public URL, outside its alias group.
   Rerun `deploy/nextcloud/configure.sh` after using it.
 
-## Deferred by design (ADR §43)
-`beta/security/threatSubmission/emailThreats` returns 501: the client gates it
-off for NightMail Server accounts (a phishing report is a junk move or a
-Phishing Inbox forward). `DeferredOperationsTests` asserts the 501. The
-`/shares` operations were implemented in phase 7.
+## Threat submission (ADR 0010 D6)
+`beta/security/threatSubmission/emailThreats` is implemented as the caller's
+own move into Junk (or the Inbox for `notJunk`), which trains Stalwart's spam
+classifier. NightMail still gates the call off for NightMail Server accounts
+(it makes the junk move itself), so today only other Graph clients send it.
+The answer's `status` is `succeeded`, not Microsoft's `pending`.
 
 ## Admin console (phase 8)
 

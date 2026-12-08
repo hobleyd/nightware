@@ -15981,7 +15981,7 @@
           "Chats"
         ],
         "summary": "Chats: list",
-        "description": "The caller's Talk conversations: one-to-one, group, meeting. Note to self, changelog, sample and channel rooms left out. /users/{x} only for the caller. $top up to 50; $expand=members and lastMessagePreview. Also served as GET /chats.\n\nGraph reference: chat-list",
+        "description": "The caller's Talk conversations: one-to-one, group, meeting. Note to self, changelog, sample and channel rooms left out. /users/{x} only for the caller. $top up to 50; $expand=members and lastMessagePreview (null, as Graph's, for a conversation nobody has written in; left out where Talk's newest message is bookkeeping). Also served as GET /chats.\n\nGraph reference: chat-list",
         "parameters": [],
         "responses": {
           "200": {
@@ -16030,7 +16030,7 @@
           "Chats"
         ],
         "summary": "Chats: list",
-        "description": "The caller's Talk conversations: one-to-one, group, meeting. Note to self, changelog, sample and channel rooms left out. /users/{x} only for the caller. $top up to 50; $expand=members and lastMessagePreview. Also served as GET /chats.\n\nGraph reference: chat-list",
+        "description": "The caller's Talk conversations: one-to-one, group, meeting. Note to self, changelog, sample and channel rooms left out. /users/{x} only for the caller. $top up to 50; $expand=members and lastMessagePreview (null, as Graph's, for a conversation nobody has written in; left out where Talk's newest message is bookkeeping). Also served as GET /chats.\n\nGraph reference: chat-list",
         "parameters": [
           {
             "name": "userId",
