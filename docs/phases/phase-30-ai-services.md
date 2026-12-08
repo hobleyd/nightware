@@ -39,6 +39,7 @@ the console's Nextcloud credential.
 | Spam hook, model clients, Sieve junk filing | 1.96.0 |
 | Sender authentication for the hook, refusal off by default, periodic junk-filing sweep | 1.97.0 |
 | Phishing and malware reports marked apart from junk; console Phishing reports page; NightMail submits for Nightware accounts | 1.98.0 |
+| Remove copies from mailboxes, block senders, audit trail, filter verdict and DMARC per report, own-domain spoofing first, message details and `.eml`, entity scope, 2-minute cache and paging; hook deletes forged verdict headers; Inbox moves clear report marks | 1.99.0 |
 
 ## Verified on the dev stack (2026-12-08)
 - The hook as `StalwartMailAi` writes it is accepted; Stalwart calls it from a
@@ -82,6 +83,13 @@ the console's Nextcloud credential.
 
   Given the results, laya-mlx called the lookalike legitimate (0.38–0.47), so
   it classifies without them.
+
+- Phishing actions (1.99.0): a `spam-block` key refuses `MAIL FROM` from
+  outside the stack's network with `550 5.7.1` once `ReloadLookupStores` runs, a
+  `*.domain` glob covers subdomains, and removing the key accepts again. A
+  hook's `addHeader` lands after the message's own headers; `changeHeader` with
+  an empty value deletes a forged `X-Nightware-AI`, two of them when sent last
+  index first. All probes reverted.
 
 Not verified live: the periodic sweep against Stalwart (the sweep's write is
 the Apply path's, verified above), Stalwart's native AI stage (needs an Enterprise licence),

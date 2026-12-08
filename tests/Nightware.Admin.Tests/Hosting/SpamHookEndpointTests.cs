@@ -104,6 +104,23 @@ public sealed class SpamHookEndpointTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Verdict_headers_the_sender_wrote_are_deleted_last_first_even_when_nothing_is_decided()
+    {
+        string forged = Request.Replace("""["Subject"," NW hook probe\r\n"]""", """["Subject"," NW hook probe\r\n"],["X-Nightware-AI"," legitimate; junk=no\r\n"],["x-nightware-ai"," newsletter\r\n"]""", StringComparison.Ordinal);
+        string config = Sealed();
+        _host.Classifier.ClassifyAsync(default!, default!, Ct).ReturnsForAnyArgs(new MessageVerdict(SpamCategories.Phishing, 0.7));
+
+        JsonObject answer = await PostAsync(config, forged);
+
+        answer["modifications"]!.ToJsonString().ShouldBe(
+            """[{"type":"changeHeader","index":2,"name":"X-Nightware-AI","value":""},{"type":"changeHeader","index":1,"name":"X-Nightware-AI","value":""},{"type":"addHeader","name":"X-Nightware-AI","value":"phishing; p=0.70; junk=yes"}]""");
+
+        JsonObject failOpen = await PostAsync("not-sealed", forged);
+        failOpen["action"]!.GetValue<string>().ShouldBe("accept");
+        failOpen["modifications"]!.AsArray().Count.ShouldBe(2);
+    }
+
+    [Fact]
     public void Junk_filing_is_reported_with_the_mailboxes_left_alone()
     {
         IndexModel.JunkFilingNotice(new JunkFilingReport(1, [], [])).ShouldBe("1 mailbox files junk verdicts into Junk.");

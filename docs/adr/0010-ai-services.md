@@ -113,6 +113,16 @@ from another address gets SPF softfail and DMARC fail; with the results
 gemma4:26b refuses only the lookalike and laya-mlx files the real GitHub reset
 as Junk but no longer risks refusing it.
 
+**Forged verdicts (amended 2026-12-08).** Stalwart appends a header the hook
+adds after the message's own headers (verified on 1.1.0), so a sender's own
+`X-Nightware-AI` would sit beside the hook's. The hook therefore deletes every
+`X-Nightware-AI` the message arrived with (`changeHeader` with an empty value,
+highest index first; verified), even when it fails open, so a message the hook
+saw carries at most its own verdict. Readers take the last instance. A message
+the hook never saw (AI off, or from the stack's own network) can still carry a
+forged one; it can only file its own mail into Junk or mislabel the console's
+"what the filter said".
+
 The hook's `enable` expression skips authenticated submissions and the stack's
 own subnet (`Ai__SkipNetworks`). Headers that arrive with the message are left
 as they are: a sender who forges `junk=yes` only files their own mail into
@@ -166,6 +176,44 @@ NightMail Server accounts with the account's own token, then makes its usual
 junk move, which finds the message already there (ids are stable across
 moves); a server older than 1.98 answers 501 and NightMail falls back to the
 move alone.
+
+**Acting on reports (amended 2026-12-08, 1.99).**
+- *Not junk by moving:* any move into the Inbox (NightMail's "Not junk" is a
+  plain `move`) clears both marks, as the `notJunk` submission does.
+- *Audit:* the API logs each submission (`Nightware.Audit.ThreatReports`:
+  reporter, mailbox, category, Graph id, `Message-ID`, sender; never subject or
+  body). The console audits each look at the list (`phishing.viewed`), each
+  message view and `.eml` download, each removal and each block or unblock.
+- *What the filter said:* the list shows the hook's verdict on arrival (the last
+  `X-Nightware-AI`), DMARC from the topmost `Authentication-Results` (Stalwart
+  prepends its own) and the envelope domain from `Return-Path`. "Missed" is a
+  report the filter did not file as junk, the set to tune a model or threshold on.
+- *Sent as your own domains:* a report whose From is one of the deployment's
+  domains (or a subdomain) and did not pass DMARC is listed first.
+- *Remove from mailboxes:* the copies of a report (same `Message-ID`, or the
+  same sender address and subject within 7 days of it, compared exactly after
+  the server's text search) or a sender domain's mail of the last 7 days, in
+  every mailbox the admin may act on. The page lists them; confirming finds
+  them again and moves those in the Inbox or another folder to Junk. Junk,
+  Deleted Items, Sent and Drafts are left alone; nothing is deleted or marked
+  as a report.
+- *Block:* global admins add a domain to Stalwart's in-memory `spam-block`
+  lookup (`x:MemoryLookupKey`, the domain and `*.domain`, then
+  `ReloadLookupStores`). The MAIL FROM stage refuses unauthenticated senders
+  whose *envelope* domain is in it (`550 5.7.1`; verified on 1.1.0, including
+  the reload being needed). The page offers the envelope domains a report was
+  sent through. Own domains, and any domain within or containing one, are refused.
+- *Details:* headers, links shown inert (`hxxps`, `[.]`) with their real hosts,
+  attachment names and the text, for a message that still carries a mark; the
+  original downloads as an `message/rfc822` attachment.
+- *Scope:* global admins see and act on every mailbox; entity admins on those of
+  their entities' domains (list, details, removal); blocks are global only.
+- *Cost:* the list reads every mailbox in scope (8 at a time, 100 reports each,
+  500 in all) and is kept in memory per scope for 2 minutes; 50 per page.
+- *Permissions:* reading and moving other accounts' mail needs the console
+  account to be a Stalwart administrator (the default,
+  `ADMIN_GLOBAL_ADMINS_ADMINISTER_SERVERS=true`); the custom role gains the
+  lookup-key and reload permissions but not cross-account mail.
 
 ### D7 — Deploy
 `configure.sh` always installs integration_openai and keeps `core:text2speech`

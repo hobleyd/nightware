@@ -8,7 +8,8 @@
 <section class="panel reports">
 <h1>Phishing reports</h1>
 <partial name="_Messages" />
-<p class="hint">Messages people reported as phishing or malware from their mail app. Each one went to the reporter's Junk Email folder, which also trains the mail server's spam filter. Reports of ordinary junk are not listed. A message deleted from Deleted Items leaves this list, and one the reporter marks "not junk" leaves it too.</p>
+<p class="hint">Messages people reported as phishing or malware from their mail app. Each one went to the reporter's Junk Email folder, which also trains the mail server's spam filter. Reports of ordinary junk are not listed. A message deleted from Deleted Items, or moved back to the Inbox, leaves this list.@(Model.Actor.IsGlobal ? "" : " You see the mailboxes on your entities' domains.")</p>
+<p class="hint">Read @IndexModel.When(r.ReadAt). <a asp-page="/Phishing/Index" asp-route-refresh="true">Read again</a></p>
 @if (r.Unreadable.Count > 0)
 {
     <div class="warning"><p>These mailboxes could not be read, so their reports are missing: @string.Join(", ", r.Unreadable)</p></div>
@@ -19,9 +20,23 @@
 }
 else
 {
+    @if (r.Impersonations.Count > 0)
+    {
+        <div class="warning">
+            <h2>Sent as your own domains</h2>
+            <p><strong>Someone is sending mail as one of your domains, and it failed DMARC.</strong> Check the domain's DMARC policy on its DNS page: with <code>p=reject</code>, other mail systems refuse this mail too. The DMARC reports page says where it was sent from.</p>
+            <ul>
+            @foreach (var m in r.Impersonations)
+            {
+                <li>@IndexModel.Sender(m): “@(m.Subject ?? "(no subject)")” to @m.Mailbox, @IndexModel.When(m.ReceivedAt) (DMARC @(m.Dmarc ?? "not recorded"))</li>
+            }
+            </ul>
+        </div>
+    }
+
     <h2>Senders</h2>
     <table aria-label="Reports by sender domain">
-        <thead><tr><th>Sender domain</th><th>Reports</th><th>Mailboxes</th><th>Latest</th></tr></thead>
+        <thead><tr><th>Sender domain</th><th>Reports</th><th>Mailboxes</th><th>Sent through</th><th>Latest</th><th>Actions</th></tr></thead>
         <tbody>
         @foreach (var s in r.Senders)
         {
@@ -29,36 +44,103 @@ else
                 <td>@s.Domain</td>
                 <td data-label="Reports">@s.Reports</td>
                 <td data-label="Mailboxes">@if (s.Mailboxes > 1) { <span class="chip error">@s.Mailboxes</span> } else { @s.Mailboxes }</td>
+                <td data-label="Sent through">@(s.EnvelopeDomains.Count == 0 ? "—" : string.Join(", ", s.EnvelopeDomains))</td>
                 <td data-label="Latest">@IndexModel.When(s.Latest)</td>
+                <td data-label="Actions">
+                    <a asp-page="/Phishing/Remove" asp-route-domain="@s.Domain">Find this week's mail from it</a>
+                    @if (Model.Actor.IsGlobal)
+                    {
+                        @foreach (var d in s.EnvelopeDomains.DefaultIfEmpty(s.Domain).Distinct())
+                        {
+                            @if (Model.Blocks(d))
+                            {
+                                <span class="chip">@d blocked</span>
+                            }
+                            else
+                            {
+                                <form method="post" asp-page-handler="Block" class="inline">
+                                    <input type="hidden" name="domain" value="@d">
+                                    <button type="submit" class="secondary" aria-label="Block mail from @d">Block @d</button>
+                                </form>
+                            }
+                        }
+                    }
+                </td>
             </tr>
         }
         </tbody>
     </table>
     @if (r.Senders.Any(s => s.Mailboxes > 1))
     {
-        <div class="warning"><p><strong>Some senders reached more than one mailbox.</strong> That is usually a campaign: others may have the same message and not have reported it.</p></div>
+        <div class="warning"><p><strong>Some senders reached more than one mailbox.</strong> That is usually a campaign: others may have the same message and not have reported it. Find its copies and move them to Junk, and block the sender so no more arrives.</p></div>
     }
+    <p class="hint">A block refuses mail by the domain it was <em>sent through</em> (the envelope sender, which SMTP sees), not the From address a reader sees; the two differ when a sender uses a mailing service.</p>
 
     <h2>Reports</h2>
+    <p class="hint">@r.Reports.Count reported, @r.MissedByFilter of them let through by the spam filter. “Missed” is what the filter said on arrival; those are the ones to tune it on.</p>
     <table aria-label="Reported messages">
-        <thead><tr><th>Received</th><th>Reported as</th><th>From</th><th>Subject</th><th>Mailbox</th><th>Now in</th></tr></thead>
+        <thead><tr><th>Received</th><th>Reported as</th><th>Spam filter</th><th>DMARC</th><th>From</th><th>Subject</th><th>Mailbox</th><th>Now in</th><th>Actions</th></tr></thead>
         <tbody>
-        @foreach (var m in r.Reports)
+        @foreach (var m in Model.PageOfReports)
         {
             <tr>
                 <td>@IndexModel.When(m.ReceivedAt)</td>
                 <td data-label="Reported as"><span class="chip error">@(m.Category == ReportedThreat.Malware ? "Malware" : "Phishing")</span></td>
+                <td data-label="Spam filter">@if (m.MissedByFilter) { <span class="chip pending">@IndexModel.Verdict(m)</span> } else { @IndexModel.Verdict(m) }</td>
+                <td data-label="DMARC">@(m.Dmarc ?? "—")</td>
                 <td data-label="From">@IndexModel.Sender(m)</td>
-                <td data-label="Subject">@(string.IsNullOrWhiteSpace(m.Subject) ? "(no subject)" : m.Subject)</td>
+                <td data-label="Subject"><a asp-page="/Phishing/Message" asp-route-mailbox="@m.Mailbox" asp-route-id="@m.Id">@(string.IsNullOrWhiteSpace(m.Subject) ? "(no subject)" : m.Subject)</a></td>
                 <td data-label="Mailbox">@m.Mailbox</td>
                 <td data-label="Now in">@(m.Folder ?? "—")</td>
+                <td data-label="Actions"><a asp-page="/Phishing/Remove" asp-route-mailbox="@m.Mailbox" asp-route-id="@m.Id">Find copies</a></td>
             </tr>
         }
         </tbody>
     </table>
+    @if (Model.Pages > 1)
+    {
+        <ul class="chips" aria-label="Pages of reports">
+            @for (int p = 1; p <= Model.Pages; p++)
+            {
+                <li><a class="chip@(p == Model.PageNumber ? " linked" : null)" asp-page="/Phishing/Index" asp-route-p="@p" aria-current="@(p == Model.PageNumber ? "page" : null)">@p</a></li>
+            }
+        </ul>
+    }
     @if (r.Truncated)
     {
         <p class="hint">Only the newest @ListReportedThreats.Limit reports are listed.</p>
     }
+}
+
+@if (Model.Actor.IsGlobal)
+{
+    <h2>Blocked senders</h2>
+    <p class="hint">Mail whose envelope sender is one of these domains, or a subdomain of one, is refused when it arrives (<code>550 5.7.1</code>), for every mailbox. Your own domains cannot be blocked.</p>
+    @if (Model.BlockedUnread is not null)
+    {
+        <p class="error">The blocked-sender list could not be read: @Model.BlockedUnread</p>
+    }
+    else if (Model.Blocked.Count == 0)
+    {
+        <p>No senders are blocked.</p>
+    }
+    else
+    {
+        <ul class="plain">
+        @foreach (var b in Model.Blocked)
+        {
+            <li>@b.Domain
+                <form method="post" asp-page-handler="Unblock" class="inline">
+                    <input type="hidden" name="domain" value="@b.Domain">
+                    <button type="submit" class="secondary" aria-label="Unblock @b.Domain">Unblock</button>
+                </form>
+            </li>
+        }
+        </ul>
+    }
+    <form method="post" asp-page-handler="Block" class="inline">
+        <label>Block a domain <input name="domain" autocomplete="off" spellcheck="false" placeholder="bad-sender.example" required></label>
+        <button type="submit" class="secondary">Block</button>
+    </form>
 }
 </section>

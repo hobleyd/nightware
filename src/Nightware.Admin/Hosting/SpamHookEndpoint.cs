@@ -44,6 +44,7 @@ public static partial class SpamHookEndpoint
             return Results.Json(Accept);
         }
 
+        int forged = Forged(message);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
         deadline.CancelAfter(ClassifyInboundMessage.Deadline);
         string? sealedConfig = context.Request.Headers[SpamHookConfig.HeaderName];
@@ -51,14 +52,24 @@ public static partial class SpamHookEndpoint
         if (failure is not null)
         {
             LogFailed(logger, failure.Kind, failure.Message);
-            return Results.Json(Accept);
+            return Results.Json(Answer(SpamHookDecision.Unchanged, forged));
         }
 
         LogDecided(logger, decision.Header ?? "none", decision.Reject);
-        return Results.Json(Answer(decision));
+        return Results.Json(Answer(decision, forged));
     }
 
-    internal static JsonObject Answer(SpamHookDecision decision)
+    /// <summary>How many <see cref="SpamHookDecision.HeaderName"/> headers the message arrived with: a sender's forgeries.</summary>
+    internal static int Forged(InboundMessage message) =>
+        message.Headers.Count(static h => string.Equals(h.Key.Trim(), SpamHookDecision.HeaderName, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>
+    /// The answer to Stalwart. Stalwart appends an added header after the message's own, so a verdict header the sender
+    /// wrote would sit beside ours; each one is deleted first (<c>changeHeader</c> with an empty value, last first so the
+    /// indexes hold; verified on Stalwart 1.1.0), even when nothing is decided, so the stored message carries at most the
+    /// hook's own.
+    /// </summary>
+    internal static JsonObject Answer(SpamHookDecision decision, int forged = 0)
     {
         ArgumentNullException.ThrowIfNull(decision);
         if (decision.Reject)
@@ -70,13 +81,20 @@ public static partial class SpamHookEndpoint
             };
         }
 
-        return decision.Header is null
+        var modifications = new JsonArray();
+        for (int index = forged; index >= 1; index--)
+        {
+            modifications.Add(new JsonObject { ["type"] = "changeHeader", ["index"] = index, ["name"] = SpamHookDecision.HeaderName, ["value"] = string.Empty });
+        }
+
+        if (decision.Header is not null)
+        {
+            modifications.Add(new JsonObject { ["type"] = "addHeader", ["name"] = SpamHookDecision.HeaderName, ["value"] = decision.Header });
+        }
+
+        return modifications.Count == 0
             ? new JsonObject { ["action"] = "accept" }
-            : new JsonObject
-            {
-                ["action"] = "accept",
-                ["modifications"] = new JsonArray(new JsonObject { ["type"] = "addHeader", ["name"] = SpamHookDecision.HeaderName, ["value"] = decision.Header }),
-            };
+            : new JsonObject { ["action"] = "accept", ["modifications"] = modifications };
     }
 
     /// <summary>The DATA-stage request: <c>context.client.ip</c> and <c>helo</c>, <c>envelope.from/to</c>, <c>message.headers</c> (name, raw value) and <c>contents</c>.</summary>

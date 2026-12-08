@@ -1,4 +1,5 @@
 using Nightware.Application.Administration.Phishing;
+using Nightware.Domain.Administration;
 using Nightware.Domain.Kernel;
 
 namespace Nightware.Application.Tests.Administration;
@@ -9,48 +10,105 @@ public sealed class ListReportedThreatsTests
 
     private readonly AdminTestBed _bed = new();
     private readonly IReportedThreats _reports = Substitute.For<IReportedThreats>();
+    private readonly ReportedThreatsCache _cache;
+
+    public ListReportedThreatsTests()
+    {
+        _cache = new ReportedThreatsCache(_bed.Time);
+        _bed.Entities.ListAsync(Arg.Any<CancellationToken>()).Returns(Result<IReadOnlyList<Entity>>.Success([AdminTestBed.AcmeEntity, AdminTestBed.OtherEntity]));
+        _reports.ListAsync(default!, default, default).ReturnsForAnyArgs(new ReportedThreats([Report("alice@acme.example", "ceo@acme.example") with { Dmarc = "fail" }], [], false));
+    }
 
     private static CancellationToken Ct => AdminTestBed.Ct;
 
-    private ListReportedThreats List => new(_bed.Actor, _reports);
+    private ListReportedThreats List => new(_bed.Actor, new PhishingScope(_bed.Actor, _bed.Entities), _reports, _cache, _bed.Time, _bed.Audit);
 
-    private static ReportedThreat Report(string mailbox, string? from, int hour = 0) =>
-        new(mailbox, ReportedThreat.Phishing, null, from, "Pay now", Monday.AddHours(hour), "Junk Email");
+    internal static ReportedThreat Report(string mailbox, string? from, int hour = 0) =>
+        new(mailbox, "e1", ReportedThreat.Phishing, null, from, "Pay now", Monday.AddHours(hour), "Junk Email");
 
     [Fact]
-    public async Task Global_admins_get_the_newest_reports_across_every_mailbox()
+    public async Task Global_admins_read_every_mailbox_once_in_two_minutes_and_each_look_is_audited()
     {
         _bed.ActAsGlobal();
-        _reports.ListAsync(ListReportedThreats.Limit, Ct).Returns(ReportedThreats.Empty);
 
-        (await List.ExecuteAsync(Ct)).Value.ShouldBe(ReportedThreats.Empty);
+        ReportedThreats first = (await List.ExecuteAsync(false, Ct)).Value;
+        await List.ExecuteAsync(false, Ct);
+
+        first.ReadAt.ShouldBe(_bed.Time.GetUtcNow());
+        await _reports.Received(1).ListAsync(Arg.Is<MailboxScope>(s => s.IsAll), ListReportedThreats.Limit, Arg.Any<CancellationToken>());
+        _bed.Audit.Events.Count(e => e.Action == "phishing.viewed").ShouldBe(2);
+        _bed.Audit.Events[0].Details["scope"].ShouldBe("all");
+
+        _bed.Time.Advance(ReportedThreatsCache.Lifetime);
+        await List.ExecuteAsync(false, Ct);
+        await List.ExecuteAsync(true, Ct);
+        await _reports.Received(3).ListAsync(Arg.Any<MailboxScope>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task Entity_admins_may_not_read_every_mailbox()
+    public async Task Entity_admins_read_only_their_entities_mailboxes()
     {
         _bed.ActAsEntityAdmin();
 
-        (await List.ExecuteAsync(Ct)).Error!.Kind.ShouldBe(ErrorKind.Forbidden);
-        await _reports.DidNotReceiveWithAnyArgs().ListAsync(default, Ct);
+        await List.ExecuteAsync(false, Ct);
+
+        await _reports.Received(1).ListAsync(Arg.Is<MailboxScope>(s => !s.IsAll && s.Domains!.SetEquals(new[] { "acme.example" })), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public void Senders_reaching_the_most_mailboxes_come_first()
+    public async Task Others_are_refused()
+    {
+        _bed.ActAsNobody();
+
+        (await List.ExecuteAsync(false, Ct)).Error!.Kind.ShouldBe(ErrorKind.Forbidden);
+    }
+
+    [Fact]
+    public async Task Mail_sent_as_an_own_domain_that_failed_dmarc_is_flagged()
+    {
+        _bed.ActAsGlobal();
+
+        ReportedThreats list = (await List.ExecuteAsync(false, Ct)).Value;
+
+        list.Impersonations.ShouldHaveSingleItem().FromAddress.ShouldBe("ceo@acme.example");
+    }
+
+    [Theory]
+    [InlineData("ceo@acme.example", "fail", true)]
+    [InlineData("ceo@mail.acme.example", null, true)]
+    [InlineData("ceo@acme.example", "pass", false)]
+    [InlineData("ceo@notacme.example", "fail", false)]
+    public void Impersonation_is_an_own_domain_or_subdomain_without_dmarc_pass(string from, string? dmarc, bool impersonates) =>
+        ListReportedThreats.Impersonates(Report("a@other.example", from) with { Dmarc = dmarc }, new HashSet<string> { "acme.example" }).ShouldBe(impersonates);
+
+    [Fact]
+    public void Senders_reaching_the_most_mailboxes_come_first_with_the_domains_they_were_sent_through()
     {
         var reports = new ReportedThreats(
         [
-            Report("alice@acme.example", "x@Paypa1.example", 3),
-            Report("bob@acme.example", "y@paypa1.example", 1),
-            Report("alice@acme.example", "z@other.example", 5),
+            Report("alice@acme.example", "x@other.example", 5),
+            Report("alice@acme.example", "x@Paypa1.example", 3) with { EnvelopeDomain = "bulk.example" },
+            Report("bob@acme.example", "y@paypa1.example", 1) with { EnvelopeDomain = "bulk.example" },
             Report("carol@acme.example", null),
         ], [], false);
 
-        reports.Senders.ShouldBe(
+        reports.Senders.Select(static s => (s.Domain, s.Reports, s.Mailboxes)).ShouldBe([("paypa1.example", 2, 2), ("other.example", 1, 1)]);
+        reports.Senders[0].EnvelopeDomains.ShouldBe(["bulk.example"]);
+        reports.Senders[0].Latest.ShouldBe(Monday.AddHours(3));
+    }
+
+    [Fact]
+    public void A_report_the_filter_did_not_send_to_junk_counts_as_missed()
+    {
+        var reports = new ReportedThreats(
         [
-            new ReportedSender("paypa1.example", 2, 2, Monday.AddHours(3)),
-            new ReportedSender("other.example", 1, 1, Monday.AddHours(5)),
-        ]);
+            Report("a@acme.example", "x@b.example"),
+            Report("a@acme.example", "x@b.example") with { Verdict = new FilterVerdict("legitimate", 0.99, false) },
+            Report("a@acme.example", "x@b.example") with { Verdict = new FilterVerdict("phishing", 0.97, true) },
+        ], [], false);
+
+        reports.MissedByFilter.ShouldBe(2);
+        new FilterVerdict("malware", null, true).Dangerous.ShouldBeTrue();
     }
 
     [Theory]
@@ -60,4 +118,34 @@ public sealed class ListReportedThreatsTests
     [InlineData(null, null)]
     public void The_sender_domain_is_read_from_the_address(string? address, string? domain) =>
         Report("a@acme.example", address).FromDomain.ShouldBe(domain);
+
+    [Fact]
+    public void Scopes_cover_their_domains_and_tell_themselves_apart()
+    {
+        var scope = new MailboxScope(new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "b.example", "a.example" });
+
+        scope.Covers("x@A.example").ShouldBeTrue();
+        scope.Covers("x@c.example").ShouldBeFalse();
+        scope.Key.ShouldBe("a.example,b.example");
+        MailboxScope.All.Covers("anyone@anywhere.example").ShouldBeTrue();
+        MailboxScope.All.Key.ShouldBe("*");
+    }
+
+    [Fact]
+    public void Links_are_shown_inert()
+    {
+        var link = new ReportedLink("PayPal", "https://paypa1.example/login");
+
+        link.Defanged.ShouldBe("hxxps://paypa1[.]example/login");
+        link.Host.ShouldBe("paypa1.example");
+        new ReportedLink("", "not a url").Host.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("mail.acme.example", "acme.example", true)]
+    [InlineData("acme.example", "ACME.example", true)]
+    [InlineData("notacme.example", "acme.example", false)]
+    [InlineData("acme.example", "mail.acme.example", false)]
+    public void Domains_contain_their_subdomains_label_wise(string domain, string parent, bool within) =>
+        SenderDomains.Within(domain, parent).ShouldBe(within);
 }

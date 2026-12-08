@@ -43,6 +43,7 @@ public static class JmapAdministrationServiceCollectionExtensions
         services.TryAddScoped<Nightware.Application.Administration.Ai.IMailboxJunkFiling, StalwartJunkFiling>();
         services.TryAddScoped<Nightware.Application.Administration.Ai.ISenderAuthenticator, StalwartSenderAuthenticator>();
         services.TryAddScoped<Nightware.Application.Administration.Phishing.IReportedThreats, StalwartReportedThreats>();
+        services.TryAddScoped<Nightware.Application.Administration.Phishing.IBlockedSenders, StalwartBlockedSenders>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IBackendStatus, StalwartBackendStatus>());
         return services;
     }

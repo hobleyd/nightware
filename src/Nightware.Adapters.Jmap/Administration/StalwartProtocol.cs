@@ -50,6 +50,9 @@ internal sealed record DomainFilter(string Name);
 /// <summary><c>x:DkimSignature/query</c> condition <c>domainId</c> (documented example).</summary>
 internal sealed record DkimSignatureFilter(string DomainId);
 
+/// <summary><c>x:MemoryLookupKey/query</c> condition <c>namespace</c> (verified on 1.1.0).</summary>
+internal sealed record MemoryLookupKeyFilter(string Namespace);
+
 /// <summary><c>x:Foo/set</c> arguments. Objects are free-form because they are polymorphic (<c>@type</c>).</summary>
 internal sealed record StalwartSetRequest
 {
@@ -231,6 +234,7 @@ internal sealed record StalwartSieveScript
 [JsonSerializable(typeof(StalwartQueryRequest<AccountFilter>))]
 [JsonSerializable(typeof(StalwartQueryRequest<DomainFilter>))]
 [JsonSerializable(typeof(StalwartQueryRequest<DkimSignatureFilter>))]
+[JsonSerializable(typeof(StalwartQueryRequest<MemoryLookupKeyFilter>))]
 [JsonSerializable(typeof(StalwartQueryRequest<MailingListFilter>))]
 [JsonSerializable(typeof(StalwartQueryRequest<object>))]
 [JsonSerializable(typeof(StalwartSetRequest))]
@@ -346,6 +350,15 @@ internal static class StalwartMethods
 
     public static JmapMethod<StalwartSetRequest, SetResponse<StalwartCreated>> MtaHookSet { get; } =
         new("x:MtaHook/set", JmapMethodKind.Set, Caps, Json.StalwartSetRequest, Json.SetResponseStalwartCreated);
+
+    public static JmapMethod<StalwartQueryRequest<MemoryLookupKeyFilter>, QueryResponse> MemoryLookupKeyQuery { get; } =
+        new("x:MemoryLookupKey/query", JmapMethodKind.Query, Caps, Json.StalwartQueryRequestMemoryLookupKeyFilter, Json.QueryResponse);
+
+    public static JmapMethod<StalwartGetRequest, GetResponse<JsonObject>> MemoryLookupKeyGet { get; } =
+        new("x:MemoryLookupKey/get", JmapMethodKind.Get, Caps, Json.StalwartGetRequest, Json.GetResponseJsonObject);
+
+    public static JmapMethod<StalwartSetRequest, SetResponse<StalwartCreated>> MemoryLookupKeySet { get; } =
+        new("x:MemoryLookupKey/set", JmapMethodKind.Set, Caps, Json.StalwartSetRequest, Json.SetResponseStalwartCreated);
 
     /// <summary>
     /// A set's members whether Stalwart sends a map of member to <c>true</c> (its wire form, verified on 1.1) or an

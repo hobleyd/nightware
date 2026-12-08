@@ -19,7 +19,7 @@ internal sealed class JmapMailMessageWriter(IJmapClient jmap, IJmapMessageLocato
 {
     private const string CopyCreationId = "copy";
 
-    private static readonly IReadOnlyList<string> PlacementProperties = ["id", "keywords", "messageId", "mailboxIds"];
+    private static readonly IReadOnlyList<string> PlacementProperties = ["id", "keywords", "messageId", "mailboxIds", "from"];
     private static readonly IReadOnlyList<string> CopyProperties = ["id", "blobId", "keywords", "messageId", "receivedAt"];
 
     public async Task<Result> PatchAsync(MailboxRef mailbox, MessageId id, MessagePatch patch, CancellationToken cancellationToken)
@@ -139,14 +139,16 @@ internal sealed class JmapMailMessageWriter(IJmapClient jmap, IJmapMessageLocato
         return MailItemId.For(copied.Value, email.Keywords, email.MessageId).ToMessageId();
     }
 
-    public Task<Result<MessageId>> MoveAsync(MailboxRef mailbox, MessageId id, FolderRef destination, CancellationToken cancellationToken) =>
-        MoveAsync(mailbox, id, destination, new Dictionary<string, bool>(), cancellationToken);
+    public async Task<Result<MessageId>> MoveAsync(MailboxRef mailbox, MessageId id, FolderRef destination, CancellationToken cancellationToken) =>
+        (await MoveMarkedAsync(mailbox, id, destination, new Dictionary<string, bool>(), cancellationToken).ConfigureAwait(false)).Map(static m => m.Id);
 
     /// <summary>
     /// <see cref="MoveAsync(MailboxRef, MessageId, FolderRef, CancellationToken)"/> that also sets (true) or clears (false)
-    /// <paramref name="keywords"/> in the same <c>Email/set</c>, so the move and the marks land together.
+    /// <paramref name="keywords"/> in the same <c>Email/set</c>, so the move and the marks land together, and gives back the
+    /// message as it was found (sender, <c>Message-ID</c>). A move into the Inbox clears <see cref="ReportMarks"/> unless
+    /// <paramref name="keywords"/> says otherwise: moving a reported message back is saying it is not junk.
     /// </summary>
-    internal async Task<Result<MessageId>> MoveAsync(
+    internal async Task<Result<(MessageId Id, Email Email)>> MoveMarkedAsync(
         MailboxRef mailbox, MessageId id, FolderRef destination, IReadOnlyDictionary<string, bool> keywords, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(destination);
@@ -169,15 +171,24 @@ internal sealed class JmapMailMessageWriter(IJmapClient jmap, IJmapMessageLocato
             return Error.Validation("A message cannot be moved to the mailbox root.", "destinationId");
         }
 
+        var marks = new Dictionary<string, bool>(keywords, StringComparer.Ordinal);
+        if (target.Value.MailboxId == WriteMailboxes.IdOfRole(mailboxes, MailboxRoles.Inbox) && ReportMarks.AnyIn(email.Keywords))
+        {
+            foreach (var (mark, set) in ReportMarks.Cleared)
+            {
+                marks.TryAdd(mark, set);
+            }
+        }
+
         var patch = new Patch().Set("mailboxIds", new JsonObject { [target.Value.MailboxId!] = true });
-        foreach (var (keyword, set) in keywords)
+        foreach (var (keyword, set) in marks)
         {
             patch = set ? patch.SetEntry("keywords", keyword) : patch.RemoveEntry("keywords", keyword);
         }
 
         var moved = await UpdateAsync(located, patch.Build(), cancellationToken).ConfigureAwait(false);
         return moved.IsSuccess
-            ? MailItemId.For(located.JmapId, email.Keywords, email.MessageId).ToMessageId()
+            ? (MailItemId.For(located.JmapId, email.Keywords, email.MessageId).ToMessageId(), email)
             : moved.Error!;
     }
 

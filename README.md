@@ -66,8 +66,12 @@ Keycloak, Stalwart and Nextcloud together.
   Nextcloud and Grafana, and links into each one's own admin console.
 - **Apps:** change-notification subscriptions, and an OpenAPI 3.1 reference with
   Swagger UI for third parties.
-- **Phishing reports:** messages people reported as phishing or malware across
-  every mailbox, grouped by sender domain so a campaign stands out.
+- **Phishing reports:** messages people reported as phishing or malware,
+  grouped by sender so a campaign stands out, with what the spam filter said and
+  mail spoofing your own domains first; find a campaign's copies in every
+  mailbox and move them to Junk, block a sender domain at SMTP, inspect a
+  message with its links made inert or download the original. Audited; entity
+  admins see their own entities' mailboxes.
 - **AI services:** one AI service (Ollama, laya-mlx, or an OpenAI-compatible,
   Anthropic or Gemini cloud service) for Stalwart's spam and phishing
   classification and Nextcloud's call transcripts and summaries.

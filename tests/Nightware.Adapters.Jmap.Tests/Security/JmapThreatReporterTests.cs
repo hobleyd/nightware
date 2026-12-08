@@ -30,8 +30,8 @@ public sealed class JmapThreatReporterTests : IAsyncLifetime
 
     private JmapThreatReporter Reporter() => new(new JmapMailMessageWriter(_jmap.Client(), _jmap.Locator), new FakeTimeProvider(Now));
 
-    private void StubEmail(string mailboxIds) =>
-        _jmap.On("Email/get", $$"""{"accountId":"c","state":"s1","list":[{"id":"qaaaaaf","keywords":{"$seen":true},"messageId":["m1@example.com"],"mailboxIds":{{mailboxIds}}}],"notFound":[]}""");
+    private void StubEmail(string mailboxIds, string keywords = """{"$seen":true}""") =>
+        _jmap.On("Email/get", $$"""{"accountId":"c","state":"s1","list":[{"id":"qaaaaaf","keywords":{{keywords}},"messageId":["m1@example.com"],"from":[{"name":"X","email":"x@paypa1.example"}],"mailboxIds":{{mailboxIds}}}],"notFound":[]}""");
 
     [Theory]
     [InlineData(ThreatCategory.Spam, """{"mailboxIds":{"c":true}}""")]
@@ -48,6 +48,8 @@ public sealed class JmapThreatReporterTests : IAsyncLifetime
         submission.Value.MessageId.ShouldBe(Id);
         submission.Value.CreatedDateTime.ShouldBe(Now);
         submission.Value.Status.ShouldBe("succeeded");
+        submission.Value.InternetMessageId.ShouldBe("m1@example.com");
+        submission.Value.Sender.ShouldBe("x@paypa1.example");
         Guid.TryParse(submission.Value.Id, out _).ShouldBeTrue();
         _jmap.Single("Email/set")["update"]!["qaaaaaf"]!.ToJsonString().ShouldBe(patch);
     }
@@ -61,6 +63,29 @@ public sealed class JmapThreatReporterTests : IAsyncLifetime
 
         _jmap.Single("Email/set")["update"]!["qaaaaaf"]!.ToJsonString()
             .ShouldBe("""{"mailboxIds":{"a":true},"keywords/$phishing":null,"keywords/$malware":null}""");
+    }
+
+    [Fact]
+    public async Task A_plain_move_back_to_the_inbox_clears_the_report_marks_and_other_moves_keep_them()
+    {
+        var writer = new JmapMailMessageWriter(_jmap.Client(), _jmap.Locator);
+        StubEmail("""{"c":true}""", """{"$seen":true,"$phishing":true}""");
+
+        (await writer.MoveAsync(Alice, Id, new Nightware.Domain.Mail.FolderRef.WellKnown(Nightware.Domain.Mail.WellKnownFolder.Inbox), Ct)).IsSuccess.ShouldBeTrue();
+
+        _jmap.Single("Email/set")["update"]!["qaaaaaf"]!.ToJsonString()
+            .ShouldBe("""{"mailboxIds":{"a":true},"keywords/$phishing":null,"keywords/$malware":null}""");
+    }
+
+    [Fact]
+    public async Task A_plain_move_of_an_unmarked_message_to_the_inbox_touches_no_keywords()
+    {
+        var writer = new JmapMailMessageWriter(_jmap.Client(), _jmap.Locator);
+        StubEmail("""{"c":true}""");
+
+        (await writer.MoveAsync(Alice, Id, new Nightware.Domain.Mail.FolderRef.WellKnown(Nightware.Domain.Mail.WellKnownFolder.Inbox), Ct)).IsSuccess.ShouldBeTrue();
+
+        _jmap.Single("Email/set")["update"]!["qaaaaaf"]!.ToJsonString().ShouldBe("""{"mailboxIds":{"a":true}}""");
     }
 
     [Fact]

@@ -1,0 +1,82 @@
+@page "/phishing/message"
+@model Nightware.Admin.Pages.Phishing.MessageModel
+@using Nightware.Admin.Pages.Phishing
+@using Nightware.Application.Administration.Phishing
+@{ ViewData["Title"] = "Reported message"; ViewData["Wide"] = true; }
+@if (Model.Unread is not null) { <partial name="_Unread" /> return; }
+@{ var m = Model.Message; var r = m.Report; }
+<section class="panel reports">
+<h1>@(string.IsNullOrWhiteSpace(r.Subject) ? "(no subject)" : r.Subject)</h1>
+<partial name="_Messages" />
+<table aria-label="Summary">
+    <tbody>
+        <tr><th scope="row">Reported as</th><td><span class="chip error">@(r.Category == ReportedThreat.Malware ? "Malware" : "Phishing")</span> by @r.Mailbox</td></tr>
+        <tr><th scope="row">From</th><td>@IndexModel.Sender(r)</td></tr>
+        <tr><th scope="row">Sent through</th><td>@(r.EnvelopeDomain ?? "—")</td></tr>
+        <tr><th scope="row">Received</th><td>@IndexModel.When(r.ReceivedAt)</td></tr>
+        <tr><th scope="row">Spam filter</th><td>@IndexModel.Verdict(r)</td></tr>
+        <tr><th scope="row">DMARC</th><td>@(r.Dmarc ?? "not recorded")@(r.ImpersonatesOwnDomain ? " — sent as one of your own domains" : "")</td></tr>
+        <tr><th scope="row">Now in</th><td>@(r.Folder ?? "—")</td></tr>
+    </tbody>
+</table>
+<p>
+    <a asp-page="/Phishing/Remove" asp-route-mailbox="@r.Mailbox" asp-route-id="@r.Id">Find copies in other mailboxes</a> ·
+    <a asp-page="/Phishing/Message" asp-page-handler="Download" asp-route-mailbox="@r.Mailbox" asp-route-id="@r.Id">Download the original (.eml)</a>
+</p>
+<p class="hint">Open the download only in an analysis tool, not a mail app: it is the message as the attacker sent it.</p>
+
+<h2>Links</h2>
+@if (m.Links.Count == 0)
+{
+    <p>No links.</p>
+}
+else
+{
+    <p class="hint">Shown inert: <code>hxxps</code> and <code>[.]</code> stop them working if copied. Check where each really goes against what its text claims.</p>
+    <table aria-label="Links">
+        <thead><tr><th>Link text</th><th>Goes to</th><th>Address</th></tr></thead>
+        <tbody>
+        @foreach (var link in m.Links)
+        {
+            <tr>
+                <td>@(string.IsNullOrWhiteSpace(link.Text) ? "(bare address)" : link.Text)</td>
+                <td data-label="Goes to"><strong>@(link.Host ?? "—")</strong></td>
+                <td data-label="Address"><code>@link.Defanged</code></td>
+            </tr>
+        }
+        </tbody>
+    </table>
+}
+
+<h2>Attachments</h2>
+@if (m.Attachments.Count == 0)
+{
+    <p>None.</p>
+}
+else
+{
+    <ul class="plain">
+    @foreach (var a in m.Attachments)
+    {
+        <li>@(a.Name ?? "(no name)") — @(a.Type ?? "unknown type"), @a.Size bytes</li>
+    }
+    </ul>
+}
+
+<h2>Text</h2>
+<pre class="mono">@m.Text</pre>
+
+<h2>Headers</h2>
+<details class="more">
+    <summary>All @m.Headers.Count headers, in order</summary>
+    <table aria-label="Headers">
+        <tbody>
+        @foreach (var h in m.Headers)
+        {
+            <tr><th scope="row">@h.Key</th><td><code>@h.Value</code></td></tr>
+        }
+        </tbody>
+    </table>
+</details>
+<p><a asp-page="/Phishing/Index">Back to phishing reports</a></p>
+</section>

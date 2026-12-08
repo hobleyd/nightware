@@ -45,6 +45,7 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
         GroupwareAi.GetAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.GroupwareAiState(false));
         JunkFiling.EnsureAllAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.JunkFilingReport(0, [], []));
         Authenticator.CheckAsync(default!, default).ReturnsForAnyArgs(Error.BackendUnavailable("not checked in tests"));
+        BlockedSenders.ListAsync(Arg.Any<CancellationToken>()).Returns(Result<IReadOnlyList<Nightware.Application.Administration.Phishing.BlockedSender>>.Success([]));
         Entities.GetAsync(Acme, Arg.Any<CancellationToken>()).Returns(AcmeEntity);
         Entities.GetAsync(Other, Arg.Any<CancellationToken>()).Returns(OtherEntity);
         Entities.ListAsync(Arg.Any<CancellationToken>()).Returns(Result<IReadOnlyList<Entity>>.Success([AcmeEntity, OtherEntity]));
@@ -197,6 +198,8 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
 
     public Nightware.Application.Administration.Phishing.IReportedThreats ReportedThreats { get; } = Substitute.For<Nightware.Application.Administration.Phishing.IReportedThreats>();
 
+    public Nightware.Application.Administration.Phishing.IBlockedSenders BlockedSenders { get; } = Substitute.For<Nightware.Application.Administration.Phishing.IBlockedSenders>();
+
     public Nightware.Application.Administration.Ai.IMessageClassifier Classifier { get; } = Substitute.For<Nightware.Application.Administration.Ai.IMessageClassifier>();
 
     public Nightware.Application.Administration.Ai.ISenderAuthenticator Authenticator { get; } = Substitute.For<Nightware.Application.Administration.Ai.ISenderAuthenticator>();
@@ -313,6 +316,8 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
             services.RemoveAll<Nightware.Application.Administration.Ai.IMessageClassifier>();
             services.RemoveAll<Nightware.Application.Administration.Ai.ISenderAuthenticator>();
             services.RemoveAll<Nightware.Application.Administration.Phishing.IReportedThreats>();
+            services.RemoveAll<Nightware.Application.Administration.Phishing.IBlockedSenders>();
+            services.AddSingleton(BlockedSenders);
             services.AddSingleton(MailAi).AddSingleton(GroupwareAi).AddSingleton(JunkFiling).AddSingleton(Classifier).AddSingleton(Authenticator).AddSingleton(ReportedThreats);
             services.RemoveAll<IGrafanaStatus>();
             services.AddSingleton(Grafana);

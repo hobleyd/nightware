@@ -665,6 +665,11 @@ replaces Talk's default public STUN server with ours.
   console checks every 15 minutes (`Ai__JunkFilingInterval`) that each mailbox
   files junk, so mailboxes created after the settings were applied join on
   their own.
+- **Phishing reports** (`/console/phishing`) read and move other people's mail
+  and edit Stalwart's `spam-block` list, so the console's Stalwart account must
+  be an administrator (`ADMIN_GLOBAL_ADMINS_ADMINISTER_SERVERS=true`, the
+  default). A blocked domain is refused at `MAIL FROM` for unauthenticated
+  senders, by envelope domain; mail already delivered stays where it is.
 - **The transcription server must take webm and Ogg**, since Talk sends the
   recording as stored and `integration_openai` labels it `file.mp3`. OpenAI
   and Whisper servers do (speaches 0.8.3 transcribed the webm correctly).

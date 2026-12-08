@@ -21,6 +21,7 @@ public sealed class SecurityEndpointsTests : IAsyncLifetime
 
     private readonly IThreatReporter _reporter = Substitute.For<IThreatReporter>();
     private readonly IUserDirectory _directory = Substitute.For<IUserDirectory>();
+    private readonly CapturingLoggerProvider _logs = new();
     private TestHost _host = null!;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -31,7 +32,7 @@ public sealed class SecurityEndpointsTests : IAsyncLifetime
             .Returns(c => new ThreatSubmission("sub-1", c.ArgAt<ThreatCategory>(2), c.ArgAt<MessageId>(1), Created));
         _directory.GetAsync(UserId, Arg.Any<CancellationToken>())
             .Returns(new DirectoryUser(UserId, "Me", "me@example.com") { Mail = "Me@Example.com" });
-        _host = await TestHost.StartAsync(s => s.AddSingleton(_reporter).AddSingleton(_directory));
+        _host = await TestHost.StartAsync(s => s.AddSingleton(_reporter).AddSingleton(_directory).AddSingleton<Microsoft.Extensions.Logging.ILoggerProvider>(_logs));
     }
 
     public async ValueTask DisposeAsync() => await _host.DisposeAsync();
@@ -41,6 +42,37 @@ public sealed class SecurityEndpointsTests : IAsyncLifetime
 
     private static string Body(string category, string messageUrl, string? type = "#microsoft.graph.security.emailUrlThreatSubmission") =>
         $$"""{{{(type is null ? "" : $"\"@odata.type\":\"{type}\",")}}"category":"{{category}}","recipientEmailAddress":"me@example.com","messageUrl":"{{messageUrl}}"}""";
+
+    [Fact]
+    public async Task Each_report_is_audited_with_who_reported_what_and_never_the_content()
+    {
+        _reporter.ReportAsync(Arg.Any<MailboxRef>(), Arg.Any<MessageId>(), Arg.Any<ThreatCategory>(), Arg.Any<CancellationToken>())
+            .Returns(c => new ThreatSubmission("sub-1", c.ArgAt<ThreatCategory>(2), c.ArgAt<MessageId>(1), Created)
+            {
+                InternetMessageId = "abc@paypa1.example",
+                Sender = "security@paypa1.example",
+            });
+
+        (await PostAsync(Body("phishing", $"https://graph.microsoft.com/beta/users/{UserId}/messages/m-1"))).StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        CapturedLog audit = _logs.Entries.Single(e => e.Category == "Nightware.Audit.ThreatReports");
+        audit.Text.ShouldContain("threat.reported");
+        audit.Text.ShouldContain("category=phishing");
+        audit.Text.ShouldContain("messageId=m-1");
+        audit.Text.ShouldContain("internetMessageId=abc@paypa1.example");
+        audit.Text.ShouldContain("sender=security@paypa1.example");
+        audit.Text.ShouldContain("mailbox=");
+    }
+
+    [Fact]
+    public async Task A_failed_report_is_audited_as_failed()
+    {
+        _reporter.ReportAsync(Arg.Any<MailboxRef>(), Arg.Any<MessageId>(), Arg.Any<ThreatCategory>(), Arg.Any<CancellationToken>()).Returns(Error.NotFound("gone"));
+
+        await PostAsync(Body("spam", $"https://graph.microsoft.com/beta/users/{UserId}/messages/m-1"));
+
+        _logs.Entries.Single(e => e.Category == "Nightware.Audit.ThreatReports").Text.ShouldContain("threat.report-failed");
+    }
 
     [Theory]
     [InlineData("/beta/security/threatSubmission/emailThreats")]

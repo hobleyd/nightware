@@ -1,0 +1,59 @@
+@page "/phishing/remove"
+@model Nightware.Admin.Pages.Phishing.RemoveModel
+@using Nightware.Admin.Pages.Phishing
+@using Nightware.Application.Administration.Phishing
+@{ ViewData["Title"] = "Remove from mailboxes"; ViewData["Wide"] = true; }
+@if (Model.Unread is not null) { <partial name="_Unread" /> return; }
+@{ var c = Model.Copies; }
+<section class="panel reports">
+<h1>Remove from mailboxes</h1>
+<partial name="_Messages" />
+@if (Model.Report is { } report)
+{
+    <p>Copies of “@(report.Subject ?? "(no subject)")” from @IndexModel.Sender(report), reported by @report.Mailbox: the same Message-ID, or the same sender and subject within a week of it.</p>
+}
+else if (Model.Domain is not null)
+{
+    <p>Mail from @Model.Domain.Trim().ToLowerInvariant() and its subdomains received in the last week. Check the list: a domain can send good mail too.</p>
+}
+@if (c.Unreadable.Count > 0)
+{
+    <div class="warning"><p>These mailboxes could not be searched: @string.Join(", ", c.Unreadable)</p></div>
+}
+@if (c.Copies.Count == 0)
+{
+    <p>Nothing found.</p>
+}
+else
+{
+    <table aria-label="Copies found">
+        <thead><tr><th>Mailbox</th><th>From</th><th>Subject</th><th>Received</th><th>Now in</th><th>Will move</th></tr></thead>
+        <tbody>
+        @foreach (var copy in c.Copies)
+        {
+            <tr>
+                <td>@copy.Mailbox</td>
+                <td data-label="From">@(copy.FromAddress ?? "—")</td>
+                <td data-label="Subject">@(copy.Subject ?? "(no subject)")</td>
+                <td data-label="Received">@IndexModel.When(copy.ReceivedAt)</td>
+                <td data-label="Now in">@(copy.Folder ?? "—")</td>
+                <td data-label="Will move">@(copy.Movable ? "Yes" : "No")</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+    <p class="hint">Copies already in Junk Email or Deleted Items stay where they are, as do a mailbox's own sent mail and drafts.</p>
+    @if (c.Movable > 0)
+    {
+        <form method="post" class="remove">
+            <input type="hidden" name="mailbox" value="@Model.Mailbox">
+            <input type="hidden" name="id" value="@Model.Id">
+            <input type="hidden" name="domain" value="@Model.Domain">
+            <label class="choice"><input type="checkbox" name="confirm" value="true" required> Move @c.Movable @(c.Movable == 1 ? "message" : "messages") in @c.Mailboxes @(c.Mailboxes == 1 ? "mailbox" : "mailboxes") to Junk</label>
+            <button type="submit">Move to Junk</button>
+        </form>
+        <p class="hint">Nothing is deleted: people can still find them in Junk Email. The search runs again when you confirm.</p>
+    }
+}
+<p><a asp-page="/Phishing/Index">Back to phishing reports</a></p>
+</section>
