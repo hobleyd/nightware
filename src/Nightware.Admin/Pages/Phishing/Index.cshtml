@@ -1,0 +1,64 @@
+@page "/phishing"
+@model Nightware.Admin.Pages.Phishing.IndexModel
+@using Nightware.Admin.Pages.Phishing
+@using Nightware.Application.Administration.Phishing
+@{ ViewData["Title"] = "Phishing reports"; ViewData["Wide"] = true; }
+@if (Model.Unread is not null) { <partial name="_Unread" /> return; }
+@{ var r = Model.Reports; }
+<section class="panel reports">
+<h1>Phishing reports</h1>
+<partial name="_Messages" />
+<p class="hint">Messages people reported as phishing or malware from their mail app. Each one went to the reporter's Junk Email folder, which also trains the mail server's spam filter. Reports of ordinary junk are not listed. A message deleted from Deleted Items leaves this list, and one the reporter marks "not junk" leaves it too.</p>
+@if (r.Unreadable.Count > 0)
+{
+    <div class="warning"><p>These mailboxes could not be read, so their reports are missing: @string.Join(", ", r.Unreadable)</p></div>
+}
+@if (r.Reports.Count == 0)
+{
+    <p>No messages have been reported as phishing or malware.</p>
+}
+else
+{
+    <h2>Senders</h2>
+    <table aria-label="Reports by sender domain">
+        <thead><tr><th>Sender domain</th><th>Reports</th><th>Mailboxes</th><th>Latest</th></tr></thead>
+        <tbody>
+        @foreach (var s in r.Senders)
+        {
+            <tr>
+                <td>@s.Domain</td>
+                <td data-label="Reports">@s.Reports</td>
+                <td data-label="Mailboxes">@if (s.Mailboxes > 1) { <span class="chip error">@s.Mailboxes</span> } else { @s.Mailboxes }</td>
+                <td data-label="Latest">@IndexModel.When(s.Latest)</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+    @if (r.Senders.Any(s => s.Mailboxes > 1))
+    {
+        <div class="warning"><p><strong>Some senders reached more than one mailbox.</strong> That is usually a campaign: others may have the same message and not have reported it.</p></div>
+    }
+
+    <h2>Reports</h2>
+    <table aria-label="Reported messages">
+        <thead><tr><th>Received</th><th>Reported as</th><th>From</th><th>Subject</th><th>Mailbox</th><th>Now in</th></tr></thead>
+        <tbody>
+        @foreach (var m in r.Reports)
+        {
+            <tr>
+                <td>@IndexModel.When(m.ReceivedAt)</td>
+                <td data-label="Reported as"><span class="chip error">@(m.Category == ReportedThreat.Malware ? "Malware" : "Phishing")</span></td>
+                <td data-label="From">@IndexModel.Sender(m)</td>
+                <td data-label="Subject">@(string.IsNullOrWhiteSpace(m.Subject) ? "(no subject)" : m.Subject)</td>
+                <td data-label="Mailbox">@m.Mailbox</td>
+                <td data-label="Now in">@(m.Folder ?? "—")</td>
+            </tr>
+        }
+        </tbody>
+    </table>
+    @if (r.Truncated)
+    {
+        <p class="hint">Only the newest @ListReportedThreats.Limit reports are listed.</p>
+    }
+}
+</section>

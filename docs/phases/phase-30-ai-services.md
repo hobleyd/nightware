@@ -29,6 +29,7 @@ the console's Nextcloud credential.
 | Junk test in `SieveScriptWriter`; `StalwartJunkFiling` sweep | `Adapters.Jmap/Mail/Rules`, `Adapters.Jmap/Administration` |
 | `ISenderAuthenticator` → `StalwartSenderAuthenticator` (`TroubleshootDmarc`) | `Application/Administration/Ai`, `Adapters.Jmap/Administration` |
 | `KeepJunkFiling` + `JunkFilingSweep` (every `Ai__JunkFilingInterval`) | `Application/Administration/Ai`, `Admin/Hosting` |
+| `$phishing`/`$malware` marks (`JmapThreatReporter`); `IReportedThreats` → `StalwartReportedThreats`, `ListReportedThreats`, `/console/phishing` | `Adapters.Jmap/Security`, `Application/Administration/Phishing`, `Adapters.Jmap/Administration`, `Admin/Pages/Phishing` |
 
 ## Done
 | Gap | Version |
@@ -37,6 +38,7 @@ the console's Nextcloud credential.
 | AI page: Stalwart native/hook settings, Nextcloud transcripts and summaries | 1.95.0 |
 | Spam hook, model clients, Sieve junk filing | 1.96.0 |
 | Sender authentication for the hook, refusal off by default, periodic junk-filing sweep | 1.97.0 |
+| Phishing and malware reports marked apart from junk; console Phishing reports page; NightMail submits for Nightware accounts | 1.98.0 |
 
 ## Verified on the dev stack (2026-12-08)
 - The hook as `StalwartMailAi` writes it is accepted; Stalwart calls it from a

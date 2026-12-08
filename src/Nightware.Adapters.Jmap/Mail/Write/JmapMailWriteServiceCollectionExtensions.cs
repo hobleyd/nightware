@@ -9,7 +9,8 @@ internal static class JmapMailWriteServiceCollectionExtensions
     /// <summary>Registers this feature's port implementations. Owned by Phase 3.</summary>
     public static IServiceCollection AddJmapMailWrite(this IServiceCollection services)
     {
-        services.AddScoped<IMailMessageWriter, JmapMailMessageWriter>();
+        services.AddScoped<JmapMailMessageWriter>();
+        services.AddScoped<IMailMessageWriter>(static sp => sp.GetRequiredService<JmapMailMessageWriter>());
         services.AddScoped<IMailFolderWriter, JmapMailFolderWriter>();
         services.AddScoped<IDraftStore, JmapDraftStore>();
         services.AddScoped<IMailSender, JmapMailSender>();

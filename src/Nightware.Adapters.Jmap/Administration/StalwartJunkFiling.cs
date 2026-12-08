@@ -18,9 +18,6 @@ namespace Nightware.Adapters.Jmap.Administration;
 /// </summary>
 internal sealed partial class StalwartJunkFiling(IStalwartManagementClient management, ILogger<StalwartJunkFiling> logger) : IMailboxJunkFiling
 {
-    internal const int PageSize = 200;
-    internal const int MaxAccounts = 20000;
-
     public async Task<Result<JunkFilingReport>> EnsureAllAsync(CancellationToken cancellationToken)
     {
         Result<JmapSession> session = await management.GetSessionAsync(cancellationToken).ConfigureAwait(false);
@@ -29,7 +26,7 @@ internal sealed partial class StalwartJunkFiling(IStalwartManagementClient manag
             return session.Error;
         }
 
-        Result<List<StalwartAccount>> accounts = await ListUsersAsync(cancellationToken).ConfigureAwait(false);
+        Result<List<StalwartAccount>> accounts = await StalwartMailboxAccounts.ListAsync(management, cancellationToken).ConfigureAwait(false);
         if (!accounts.IsSuccess)
         {
             return accounts.Error;
@@ -96,35 +93,6 @@ internal sealed partial class StalwartJunkFiling(IStalwartManagementClient manag
         }
 
         return await sieve.SaveAsync(account, loaded, state, cancellationToken).ConfigureAwait(false);
-    }
-
-    private async Task<Result<List<StalwartAccount>>> ListUsersAsync(CancellationToken cancellationToken)
-    {
-        var users = new List<StalwartAccount>();
-        int position = 0;
-        while (position < MaxAccounts)
-        {
-            var request = new JmapRequestBuilder();
-            var query = request.Add(StalwartMethods.AccountQuery, new StalwartQueryRequest<AccountFilter> { Position = position, Limit = PageSize });
-            var get = request.Add(StalwartMethods.AccountGet, new StalwartGetRequest { Properties = ["@type", "name", "emailAddress"] }, query.Ref("ids", JmapPaths.Ids));
-            Result<JmapResponse> response = await management.SendAsync(request, cancellationToken).ConfigureAwait(false);
-            Result<(int Count, int? Limit, IReadOnlyList<StalwartAccount> List)> page =
-                response.Bind(r => r.Get(query).Bind(q => r.Get(get).Map(g => (q.Ids.Count, q.Limit, g.List))));
-            if (!page.IsSuccess)
-            {
-                return page.Error;
-            }
-
-            users.AddRange(page.Value.List.Where(static a => a.Type is "User" or "Group" && !string.IsNullOrEmpty(a.EmailAddress)));
-            if (page.Value.Count == 0 || page.Value.Count < (page.Value.Limit ?? PageSize))
-            {
-                break;
-            }
-
-            position += page.Value.Count;
-        }
-
-        return users;
     }
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Junk filing: {Ensured} mailboxes run Nightware's script ({Written} written now), {Own} keep their own filter, {Failed} failed")]

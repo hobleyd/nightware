@@ -146,6 +146,7 @@
                 <li><a asp-page="/Admins/Index" aria-current="@(page == "/Admins/Index" ? "page" : null)" class="@(under == adminsHref ? "trail" : null)">Global admins</a>@if (under == adminsHref) { Chain(0); }</li>
                 <li><a asp-page="/Notifications/Index" aria-current="@(page == "/Notifications/Index" ? "page" : null)">Change notifications</a></li>
                 <li><a asp-page="/Ai/Index" aria-current="@(page == "/Ai/Index" ? "page" : null)">AI services</a></li>
+                <li><a asp-page="/Phishing/Index" aria-current="@(page == "/Phishing/Index" ? "page" : null)">Phishing reports</a></li>
             }
         </ul>
     </nav>

@@ -34,10 +34,10 @@ public sealed class JmapThreatReporterTests : IAsyncLifetime
         _jmap.On("Email/get", $$"""{"accountId":"c","state":"s1","list":[{"id":"qaaaaaf","keywords":{"$seen":true},"messageId":["m1@example.com"],"mailboxIds":{{mailboxIds}}}],"notFound":[]}""");
 
     [Theory]
-    [InlineData(ThreatCategory.Spam)]
-    [InlineData(ThreatCategory.Phishing)]
-    [InlineData(ThreatCategory.Malware)]
-    public async Task Junk_categories_move_the_message_into_junk(ThreatCategory category)
+    [InlineData(ThreatCategory.Spam, """{"mailboxIds":{"c":true}}""")]
+    [InlineData(ThreatCategory.Phishing, """{"mailboxIds":{"c":true},"keywords/$phishing":true}""")]
+    [InlineData(ThreatCategory.Malware, """{"mailboxIds":{"c":true},"keywords/$malware":true}""")]
+    public async Task Junk_categories_move_the_message_into_junk_and_phishing_and_malware_are_marked(ThreatCategory category, string patch)
     {
         StubEmail("""{"a":true}""");
 
@@ -49,7 +49,7 @@ public sealed class JmapThreatReporterTests : IAsyncLifetime
         submission.Value.CreatedDateTime.ShouldBe(Now);
         submission.Value.Status.ShouldBe("succeeded");
         Guid.TryParse(submission.Value.Id, out _).ShouldBeTrue();
-        _jmap.Single("Email/set")["update"]!["qaaaaaf"]!.ToJsonString().ShouldBe("""{"mailboxIds":{"c":true}}""");
+        _jmap.Single("Email/set")["update"]!["qaaaaaf"]!.ToJsonString().ShouldBe(patch);
     }
 
     [Fact]
@@ -59,7 +59,8 @@ public sealed class JmapThreatReporterTests : IAsyncLifetime
 
         (await Reporter().ReportAsync(Alice, Id, ThreatCategory.NotJunk, Ct)).IsSuccess.ShouldBeTrue();
 
-        _jmap.Single("Email/set")["update"]!["qaaaaaf"]!.ToJsonString().ShouldBe("""{"mailboxIds":{"a":true}}""");
+        _jmap.Single("Email/set")["update"]!["qaaaaaf"]!.ToJsonString()
+            .ShouldBe("""{"mailboxIds":{"a":true},"keywords/$phishing":null,"keywords/$malware":null}""");
     }
 
     [Fact]

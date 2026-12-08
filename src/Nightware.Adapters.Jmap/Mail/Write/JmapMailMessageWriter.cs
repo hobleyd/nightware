@@ -139,9 +139,18 @@ internal sealed class JmapMailMessageWriter(IJmapClient jmap, IJmapMessageLocato
         return MailItemId.For(copied.Value, email.Keywords, email.MessageId).ToMessageId();
     }
 
-    public async Task<Result<MessageId>> MoveAsync(MailboxRef mailbox, MessageId id, FolderRef destination, CancellationToken cancellationToken)
+    public Task<Result<MessageId>> MoveAsync(MailboxRef mailbox, MessageId id, FolderRef destination, CancellationToken cancellationToken) =>
+        MoveAsync(mailbox, id, destination, new Dictionary<string, bool>(), cancellationToken);
+
+    /// <summary>
+    /// <see cref="MoveAsync(MailboxRef, MessageId, FolderRef, CancellationToken)"/> that also sets (true) or clears (false)
+    /// <paramref name="keywords"/> in the same <c>Email/set</c>, so the move and the marks land together.
+    /// </summary>
+    internal async Task<Result<MessageId>> MoveAsync(
+        MailboxRef mailbox, MessageId id, FolderRef destination, IReadOnlyDictionary<string, bool> keywords, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(keywords);
         var placed = await PlacementAsync(mailbox, id, cancellationToken).ConfigureAwait(false);
         if (!placed.IsSuccess)
         {
@@ -160,7 +169,13 @@ internal sealed class JmapMailMessageWriter(IJmapClient jmap, IJmapMessageLocato
             return Error.Validation("A message cannot be moved to the mailbox root.", "destinationId");
         }
 
-        var moved = await UpdateAsync(located, MailboxPatch(target.Value.MailboxId!), cancellationToken).ConfigureAwait(false);
+        var patch = new Patch().Set("mailboxIds", new JsonObject { [target.Value.MailboxId!] = true });
+        foreach (var (keyword, set) in keywords)
+        {
+            patch = set ? patch.SetEntry("keywords", keyword) : patch.RemoveEntry("keywords", keyword);
+        }
+
+        var moved = await UpdateAsync(located, patch.Build(), cancellationToken).ConfigureAwait(false);
         return moved.IsSuccess
             ? MailItemId.For(located.JmapId, email.Keywords, email.MessageId).ToMessageId()
             : moved.Error!;

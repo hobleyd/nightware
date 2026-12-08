@@ -151,8 +151,21 @@ junk test, so mailboxes created later join without another Apply. Verified: the 
 through `IMailboxResolver`, and `IThreatReporter` (JMAP, as the caller) moves
 the message into Junk, which trains Stalwart's classifier. `category` maps to
 `ThreatCategory`; `notJunk` moves to the Inbox. The answer is a Graph
-`emailThreatSubmission` with 201. NightMail gates this call off for Nightware
-accounts today, so the junk move it makes next is unchanged and idempotent.
+`emailThreatSubmission` with 201.
+
+**Phishing apart from junk (amended 2026-12-08).** A `phishing` report also
+sets the JMAP keyword `$phishing` (IANA's registered IMAP keyword) and a
+`malware` report `$malware`, in the same `Email/set` as the move; `notJunk`
+clears both. The marks are the only record: the console's **Phishing reports**
+page (global admins) queries every mailbox for either keyword, newest first, up
+to 100 per mailbox and 500 in all, and groups them by sender domain so one
+campaign reaching several mailboxes stands out. A message deleted for good, or
+marked not junk, leaves the list; report times are not kept, so the list shows
+when each message arrived. NightMail (aebc3a31) sends the submission for
+NightMail Server accounts with the account's own token, then makes its usual
+junk move, which finds the message already there (ids are stable across
+moves); a server older than 1.98 answers 501 and NightMail falls back to the
+move alone.
 
 ### D7 — Deploy
 `configure.sh` always installs integration_openai and keeps `core:text2speech`

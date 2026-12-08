@@ -24,7 +24,7 @@ are pinned by golden fixtures captured from Microsoft 365.
 |---|---|---|
 | **Mail** | Stalwart (JMAP) | Folders (create, move, copy, delta), message lists with `$filter`/`$orderby`/`$search` and paging, conversations, MIME read and MIME `POST`, drafts, reply/forward, `sendMail`, attachments incl. large-file upload sessions, flags, categories (`masterCategories`), importance, copy/move, message and folder delta |
 | **Inbox rules & auto-replies** | Stalwart (Sieve, VacationResponse) | Inbox rules as one Sieve script; automatic replies with separate internal/external messages, scheduling, and contacts-only replies |
-| **Junk & phishing** | Stalwart + an AI service | Reporting junk or phishing (`threatSubmission`) moves the message to Junk and trains Stalwart's classifier; inbound mail classified by an AI service set on the console's AI page: Stalwart's own AI stage when licensed, otherwise Nightware's MTA hook (Ollama, OpenAI-compatible, Anthropic, Gemini or laya-mlx) filing junk into Junk (re-checked every 15 minutes, so new mailboxes join) and, when a threshold is set, refusing confident phishing from senders that fail DMARC |
+| **Junk & phishing** | Stalwart + an AI service | Reporting junk or phishing (`threatSubmission`) moves the message to Junk and trains Stalwart's classifier, and phishing and malware reports are marked so the console lists them apart from junk; inbound mail classified by an AI service set on the console's AI page: Stalwart's own AI stage when licensed, otherwise Nightware's MTA hook (Ollama, OpenAI-compatible, Anthropic, Gemini or laya-mlx) filing junk into Junk (re-checked every 15 minutes, so new mailboxes join) and, when a threshold is set, refusing confident phishing from senders that fail DMARC |
 | **Calendar** | Nextcloud (CalDAV) | Calendars and calendar groups, events, recurrence and instances, `calendarView` and its delta, attachments (incl. upload sessions), reminders (snooze/dismiss), RSVP with comments and proposed times, `findMeetingTimes` over free/busy and working hours, calendar sharing, rooms and room lists, outside invitations imported from mail |
 | **Contacts** | Nextcloud (CardDAV) | Contacts and contact folders, photos, delta |
 | **To Do** | Nextcloud (CalDAV VTODO) | Lists, tasks, checklist items, linked resources, attachments, list and task delta |
@@ -66,6 +66,8 @@ Keycloak, Stalwart and Nextcloud together.
   Nextcloud and Grafana, and links into each one's own admin console.
 - **Apps:** change-notification subscriptions, and an OpenAPI 3.1 reference with
   Swagger UI for third parties.
+- **Phishing reports:** messages people reported as phishing or malware across
+  every mailbox, grouped by sender domain so a campaign stands out.
 - **AI services:** one AI service (Ollama, laya-mlx, or an OpenAI-compatible,
   Anthropic or Gemini cloud service) for Stalwart's spam and phishing
   classification and Nextcloud's call transcripts and summaries.

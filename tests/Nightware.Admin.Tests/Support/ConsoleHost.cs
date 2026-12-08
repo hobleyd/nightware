@@ -195,6 +195,8 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
 
     public Nightware.Application.Administration.Ai.IMailboxJunkFiling JunkFiling { get; } = Substitute.For<Nightware.Application.Administration.Ai.IMailboxJunkFiling>();
 
+    public Nightware.Application.Administration.Phishing.IReportedThreats ReportedThreats { get; } = Substitute.For<Nightware.Application.Administration.Phishing.IReportedThreats>();
+
     public Nightware.Application.Administration.Ai.IMessageClassifier Classifier { get; } = Substitute.For<Nightware.Application.Administration.Ai.IMessageClassifier>();
 
     public Nightware.Application.Administration.Ai.ISenderAuthenticator Authenticator { get; } = Substitute.For<Nightware.Application.Administration.Ai.ISenderAuthenticator>();
@@ -310,7 +312,8 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
             services.RemoveAll<Nightware.Application.Administration.Ai.IMailboxJunkFiling>();
             services.RemoveAll<Nightware.Application.Administration.Ai.IMessageClassifier>();
             services.RemoveAll<Nightware.Application.Administration.Ai.ISenderAuthenticator>();
-            services.AddSingleton(MailAi).AddSingleton(GroupwareAi).AddSingleton(JunkFiling).AddSingleton(Classifier).AddSingleton(Authenticator);
+            services.RemoveAll<Nightware.Application.Administration.Phishing.IReportedThreats>();
+            services.AddSingleton(MailAi).AddSingleton(GroupwareAi).AddSingleton(JunkFiling).AddSingleton(Classifier).AddSingleton(Authenticator).AddSingleton(ReportedThreats);
             services.RemoveAll<IGrafanaStatus>();
             services.AddSingleton(Grafana);
             services.RemoveAll<IBackendStatus>();
