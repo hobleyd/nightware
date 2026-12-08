@@ -40,6 +40,7 @@ the console's Nextcloud credential.
 | Sender authentication for the hook, refusal off by default, periodic junk-filing sweep | 1.97.0 |
 | Phishing and malware reports marked apart from junk; console Phishing reports page; NightMail submits for Nightware accounts | 1.98.0 |
 | Remove copies from mailboxes, block senders, audit trail, filter verdict and DMARC per report, own-domain spoofing first, message details and `.eml`, entity scope, 2-minute cache and paging; hook deletes forged verdict headers; Inbox moves clear report marks | 1.99.0 |
+| NightMail warns on messages the filter judged phishing or malware (nightmail aba0a9e3) | 1.99.2 |
 
 ## Verified on the dev stack (2026-12-08)
 - The hook as `StalwartMailAi` writes it is accepted; Stalwart calls it from a

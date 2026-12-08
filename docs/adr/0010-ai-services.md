@@ -212,6 +212,12 @@ move alone.
   their entities' domains (list, details, removal); blocks are global only.
 - *Cost:* the list reads every mailbox in scope (8 at a time, 100 reports each,
   500 in all) and is kept in memory per scope for 2 minutes; 50 per page.
+- *Warning in NightMail* (aba0a9e3): a message whose last `X-Nightware-AI`
+  says `phishing` or `malware` opens with a warning above everything else. It
+  rides on `internetMessageHeaders`, already in the contract and returned in
+  full by the façade (verified). A user's own report has no Graph carrier
+  (the `$phishing` keyword is not exposed), so the warning follows the filter's
+  verdict only; the reported message is in Junk anyway.
 - *Permissions:* reading and moving other accounts' mail needs the console
   account to be a Stalwart administrator (the default,
   `ADMIN_GLOBAL_ADMINS_ADMINISTER_SERVERS=true`); the custom role gains the
