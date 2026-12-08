@@ -41,6 +41,8 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
     public ConsoleHost()
     {
         PublicDns.ResolveAsync(default!, default).ReturnsForAnyArgs(Error.NotFound("not in public DNS"));
+        MailAi.GetAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.MailAiState(false, Nightware.Domain.Administration.MailAiMode.Off));
+        GroupwareAi.GetAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.GroupwareAiState(false));
         Entities.GetAsync(Acme, Arg.Any<CancellationToken>()).Returns(AcmeEntity);
         Entities.GetAsync(Other, Arg.Any<CancellationToken>()).Returns(OtherEntity);
         Entities.ListAsync(Arg.Any<CancellationToken>()).Returns(Result<IReadOnlyList<Entity>>.Success([AcmeEntity, OtherEntity]));
@@ -185,6 +187,10 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
 
     public Nightware.Application.Administration.Entities.IMtaStsPolicies MtaSts { get; } = Substitute.For<Nightware.Application.Administration.Entities.IMtaStsPolicies>();
 
+    public Nightware.Application.Administration.Ai.IMailAi MailAi { get; } = Substitute.For<Nightware.Application.Administration.Ai.IMailAi>();
+
+    public Nightware.Application.Administration.Ai.IGroupwareAi GroupwareAi { get; } = Substitute.For<Nightware.Application.Administration.Ai.IGroupwareAi>();
+
     /// <summary><c>Admin:PublicHost</c>; unset unless a test sets it before the first client.</summary>
     public string? PublicHost { get; set; }
 
@@ -291,6 +297,9 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
             services.AddSingleton(Reports);
             services.RemoveAll<Nightware.Application.Administration.Entities.IMtaStsPolicies>();
             services.AddSingleton(MtaSts);
+            services.RemoveAll<Nightware.Application.Administration.Ai.IMailAi>();
+            services.RemoveAll<Nightware.Application.Administration.Ai.IGroupwareAi>();
+            services.AddSingleton(MailAi).AddSingleton(GroupwareAi);
             services.RemoveAll<IGrafanaStatus>();
             services.AddSingleton(Grafana);
             services.RemoveAll<IBackendStatus>();

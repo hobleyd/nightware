@@ -105,6 +105,9 @@ public static class AdministrationServiceCollectionExtensions
         services.TryAddScoped<DeleteSharedMailbox>();
 
         services.TryAddScoped<GetSystemStatus>();
+
+        services.TryAddScoped<Ai.GetAiSettings>();
+        services.TryAddScoped<Ai.ApplyAiSettings>();
         return services;
     }
 }

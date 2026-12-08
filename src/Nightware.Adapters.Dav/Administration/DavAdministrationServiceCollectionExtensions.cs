@@ -42,6 +42,7 @@ public static class DavAdministrationServiceCollectionExtensions
         services.TryAddTransient<IGroupwareAccounts, NextcloudGroupwareAccounts>();
         services.TryAddTransient<IGroupwareGroups, NextcloudGroupwareGroups>();
         services.TryAddTransient<ISharedCalendars, NextcloudSharedCalendars>();
+        services.TryAddTransient<Nightware.Application.Administration.Ai.IGroupwareAi, NextcloudGroupwareAi>();
         services.TryAddEnumerable(ServiceDescriptor.Transient<IBackendStatus, NextcloudBackendStatus>());
         return services;
     }

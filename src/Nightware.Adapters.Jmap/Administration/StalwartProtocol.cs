@@ -243,6 +243,8 @@ internal sealed record StalwartSieveScript
 [JsonSerializable(typeof(GetResponse<StalwartExternalReport>))]
 [JsonSerializable(typeof(GetResponse<StalwartMtaSts>))]
 [JsonSerializable(typeof(GetResponse<StalwartSystemSettings>))]
+[JsonSerializable(typeof(GetResponse<JsonObject>))]
+[JsonSerializable(typeof(SetResponse<JsonObject>))]
 internal sealed partial class StalwartJsonContext : JsonSerializerContext;
 
 /// <summary>Capability and method descriptors of the management API.</summary>
@@ -319,6 +321,31 @@ internal static class StalwartMethods
 
     public static JmapMethod<StalwartSetRequest, SetResponse<StalwartCreated>> ActionSet { get; } =
         new("x:Action/set", JmapMethodKind.Set, Caps, Json.StalwartSetRequest, Json.SetResponseStalwartCreated);
+
+    /// <summary><c>x:Action/set</c> whose created entries carry the action's result (<c>ClassifySpam</c> fills in its verdict).</summary>
+    public static JmapMethod<StalwartSetRequest, SetResponse<JsonObject>> ActionRun { get; } =
+        new("x:Action/set", JmapMethodKind.Set, Caps, Json.StalwartSetRequest, Json.SetResponseJsonObject);
+
+    public static JmapMethod<StalwartGetRequest, GetResponse<JsonObject>> EnterpriseGet { get; } =
+        new("x:Enterprise/get", JmapMethodKind.Get, Caps, Json.StalwartGetRequest, Json.GetResponseJsonObject);
+
+    public static JmapMethod<StalwartGetRequest, GetResponse<JsonObject>> AiModelGet { get; } =
+        new("x:AiModel/get", JmapMethodKind.Get, Caps, Json.StalwartGetRequest, Json.GetResponseJsonObject);
+
+    public static JmapMethod<StalwartSetRequest, SetResponse<StalwartCreated>> AiModelSet { get; } =
+        new("x:AiModel/set", JmapMethodKind.Set, Caps, Json.StalwartSetRequest, Json.SetResponseStalwartCreated);
+
+    public static JmapMethod<StalwartGetRequest, GetResponse<JsonObject>> SpamAiGet { get; } =
+        new("x:SpamAi/get", JmapMethodKind.Get, Caps, Json.StalwartGetRequest, Json.GetResponseJsonObject);
+
+    public static JmapMethod<StalwartSetRequest, SetResponse<StalwartCreated>> SpamAiSet { get; } =
+        new("x:SpamAi/set", JmapMethodKind.Set, Caps, Json.StalwartSetRequest, Json.SetResponseStalwartCreated);
+
+    public static JmapMethod<StalwartGetRequest, GetResponse<JsonObject>> MtaHookGet { get; } =
+        new("x:MtaHook/get", JmapMethodKind.Get, Caps, Json.StalwartGetRequest, Json.GetResponseJsonObject);
+
+    public static JmapMethod<StalwartSetRequest, SetResponse<StalwartCreated>> MtaHookSet { get; } =
+        new("x:MtaHook/set", JmapMethodKind.Set, Caps, Json.StalwartSetRequest, Json.SetResponseStalwartCreated);
 
     /// <summary>
     /// A set's members whether Stalwart sends a map of member to <c>true</c> (its wire form, verified on 1.1) or an

@@ -111,6 +111,10 @@
 	# from ADMIN_ALLOWED_CIDRS only (default: anywhere; it still requires Keycloak
 	# sign-in with MFA); everyone else gets 403.
 	redir /console /console/ 301
+	# The spam hook (ADR 0010 D3) is for Stalwart on the stack's network only.
+	handle /console/internal/* {
+		respond 404
+	}
 	handle_path /console/* {
 		@console-allowed remote_ip {$ADMIN_ALLOWED_CIDRS:0.0.0.0/0 ::/0}
 		handle @console-allowed {

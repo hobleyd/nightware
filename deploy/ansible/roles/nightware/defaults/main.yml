@@ -48,8 +48,9 @@ nightware_talk_recording_audio_only: false
 
 # Transcripts (and summaries) of Talk's call recordings, through
 # OpenAI-compatible servers: deploy/.env.example's NEXTCLOUD_AI_*. Empty URLs
-# leave them off. The transcription server must take webm and Ogg (OpenAI, a
-# Whisper server such as speaches; not Ollama's audio models).
+# leave them to the admin console's AI page (/console/ai, ADR 0010). The
+# transcription server must take webm and Ogg (OpenAI, a Whisper server such as
+# speaches; not Ollama's audio models).
 nightware_ai_url: ""
 nightware_ai_api_key: ""
 nightware_ai_transcription_url: ""

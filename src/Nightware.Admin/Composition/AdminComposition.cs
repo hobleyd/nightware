@@ -104,6 +104,9 @@ public static partial class AdminComposition
         services.AddDataProtection().SetApplicationName(DataProtectionApplicationName);
         services.TryAddSingleton<ISecretSealer, DataProtectionSecretSealer>();
         services.AddAdministrationUseCases();
+        var ai = new Nightware.Application.Administration.Ai.AiOptions();
+        configuration.GetSection(Nightware.Application.Administration.Ai.AiOptions.SectionName).Bind(ai);
+        services.TryAddSingleton(ai);
         services.AddConsoleBackends(configuration);
         services.AddHttpClient<IGrafanaStatus, GrafanaStatus>(static http => http.Timeout = GrafanaStatus.Timeout);
         return services;

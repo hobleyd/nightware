@@ -1,0 +1,125 @@
+# ADR 0010 — AI services: one console page, Stalwart and Nextcloud configured from it
+
+Status: accepted (2026-12-08). Amends ADR 0001 §43 (threat submission is
+implemented) and ADR 0002 (a global-admin page that configures backends, and an
+internal endpoint on the console host).
+
+## Context
+
+Asked for: an AI page in the console that configures a local model (Ollama, or
+laya-mlx) or a cloud service, applied to both Stalwart and Nextcloud, and
+`IThreatReporter` implemented. Step 0 on the running stack (Stalwart v1.1.0,
+Nextcloud 35.0.3, integration_openai 5.0.0) found:
+
+- **Stalwart has an AI spam stage, but it is Enterprise-only.** `x:AiModel`
+  (variants `OpenAi`, `Anthropic`, `Gemini`, `Ollama`, `TypeSafe`) and the
+  `x:SpamAi` singleton (tiers of models, categories, yes/no signals,
+  `Automatic` or `Shadow` mode) are `enterprise: true` in `/api/schema`. Without
+  a licence (`x:Enterprise.licenseKey` is `None` here) both objects are stored,
+  but `x:Action ClassifySpam` reports `aiGate: null`: the stage never runs.
+  An `x:AiModel`'s `apiKey` is masked on read.
+- **laya-mlx is not a chat model.** It is a typed-decision model (yes/no,
+  choice, score). The local bridge (`laya_mlx_bridge.py`, `:8766`) serves
+  TypeSafe's Jev "System One" wire (`POST /v1/systemone`), which is exactly what
+  Stalwart's `TypeSafe` model speaks. Nextcloud cannot use it: integration_openai
+  needs OpenAI-compatible chat and audio endpoints.
+- **Stalwart CE has MTA hooks** (`x:MtaHook`, not Enterprise): at DATA it POSTs
+  `{context, envelope, message{headers, contents, size}}` and takes
+  `{action: accept|reject|discard|quarantine, response, modifications}`.
+  Verified: the hook sees the whole message and its `addHeader` lands on the
+  stored copy, but **the spam filter does not see hook headers** (a
+  `x:SpamRule` on the header never fired) and **filing into Junk follows the
+  spam filter's own verdict** (a hook-added `X-Spam-Status: Yes` stayed in the
+  Inbox). Only the recipient's Sieve script can file by the hook's header.
+- **A JMAP move into Junk already trains Stalwart's classifier**: it creates an
+  `x:SpamTrainingSample` (`isSpam: true`); a move out creates a ham sample.
+- **Nextcloud takes its AI settings over HTTP with the console's credential**:
+  `POST ocs/v1.php/cloud/apps/integration_openai` enables the app (`DELETE`
+  disables it), `PUT index.php/apps/integration_openai/admin-config[/sensitive]`
+  stores settings and the encrypted API key (Basic auth passes the password
+  confirmation), and `provisioning_api` reads app config back (the key comes
+  back in clear, so the console never shows it). The app must be on disk:
+  `configure.sh` installs it.
+
+## Decisions
+
+### D1 — One page, the backends are the record
+`/console/ai`, global admins only. The console stores nothing (ADR 0002 D1):
+each backend holds its own part, the page reads both and shows drift.
+
+| Part | Record |
+|---|---|
+| Spam model (native) | Stalwart `x:AiModel` named `nightware` + `x:SpamAi` |
+| Spam model (CE fallback) | Stalwart `x:MtaHook` described `nightware-ai`; its config is sealed in the hook's `httpHeaders` (D4) |
+| Recording summaries and transcripts | Nextcloud `integration_openai` admin config + `spreed` `call_recording_*` |
+
+The form has one **AI service** (kind, base URL as the containers reach it,
+API key, model) and switches for what uses it, plus an optional **transcription
+service** (OpenAI-compatible audio endpoint and model) for Nextcloud:
+
+| Kind | Spam (native) | Spam (CE hook) | Nextcloud |
+|---|---|---|---|
+| Ollama | `Ollama` | `/api/chat` | `<url>/v1` (OpenAI-compatible) |
+| OpenAI-compatible (cloud or local) | `OpenAi` | `/chat/completions` | yes |
+| Anthropic | `Anthropic` | `/v1/messages` | no (shown as not supported) |
+| Gemini | `Gemini` | `generateContent` | no |
+| laya-mlx / TypeSafe | `TypeSafe` | `/v1/systemone` | no |
+
+API keys are write-only: blank keeps the stored one. Applying writes Stalwart
+then Nextcloud; a failure in one leaves the other applied and shows Repair,
+never rolls back.
+
+### D2 — Native when licensed, hook otherwise
+The page reads `x:Enterprise`. Licensed: it writes `x:AiModel` + `x:SpamAi`
+(`Enable`, one tier, Stalwart's default categories, signals and instructions,
+mode from the form) and removes the Nightware hook. Unlicensed: it writes the
+hook (D3) and sets `x:SpamAi` to `Disable`. Either way a `ReloadSettings`
+follows. The page names the mode in use.
+
+### D3 — CE fallback: a Nightware MTA hook
+`POST /internal/spam-hook` on the console host (not routed by Caddy; Stalwart
+reaches `http://admin:8080`). It builds the same kind of fact record Stalwart's
+AI stage sends (sender, Reply-To, auth results it can see, link texts and
+hosts, attachment names, trimmed body ≤ 6000 chars), asks the model for one of
+Stalwart's categories, and answers:
+
+- removes any `X-Nightware-AI` the message arrived with, adds
+  `X-Nightware-AI: <category>; p=<confidence>; junk=<yes|no>`;
+- `reject` with `550 5.7.1` when the category is `phishing` or `malware` at or
+  above the reject threshold (default 0.95, configurable, can be off);
+- `accept` otherwise. **Any failure accepts unchanged** (fail open, bounded by
+  the hook's own timeout); Stalwart's `tempFailOnError` is false.
+
+Authenticated submissions and the stack's own subnet are excluded by the hook's
+`enable` expression.
+
+### D4 — The hook's config rides with the call
+The console seals `{kind, url, model, apiKey, thresholds}` with Data Protection
+(purpose `ai-spam-hook`) into the `X-Nightware-Ai-Config` request header of the
+`x:MtaHook`. The endpoint unseals it per request (cached by value), so it needs
+no store and only the console's key ring opens it. A request without a header
+that unseals is answered `accept` with no change.
+
+### D5 — Filing into Junk on CE: the Nightware Sieve script
+`SieveScriptWriter` always starts the user's `nightware-rules` script with
+`if header :contains "X-Nightware-AI" "junk=yes" { fileinto :specialuse "\\Junk" "Junk"; stop; }`.
+The header is absent when nothing adds it, so this is inert on native mode and
+before the hook is on. When the hook is turned on, the console ensures every
+mailbox it manages has the script, active (rewriting an existing one from its
+parsed rules so they are kept); a mailbox with another active script is left
+alone and listed on the page.
+
+### D6 — Threat submission
+`POST /security/threatSubmission/emailThreats` is implemented (amends ADR 0001
+§43): `messageUrl`'s `users/{id}/messages/{id}` is parsed, the mailbox resolved
+through `IMailboxResolver`, and `IThreatReporter` (JMAP, as the caller) moves
+the message into Junk, which trains Stalwart's classifier. `category` maps to
+`ThreatCategory`; `notJunk` moves to the Inbox. The answer is a Graph
+`emailThreatSubmission` with 201. NightMail gates this call off for Nightware
+accounts today, so the junk move it makes next is unchanged and idempotent.
+
+### D7 — Deploy
+`configure.sh` always installs integration_openai and keeps `core:text2speech`
+off; it only writes AI settings when `NEXTCLOUD_AI_*` is set (seeding),
+otherwise it leaves the console's settings alone. Stalwart's hook URL and the
+stack subnet reach the console as options.

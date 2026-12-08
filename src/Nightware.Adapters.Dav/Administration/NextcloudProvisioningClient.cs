@@ -109,6 +109,45 @@ internal sealed partial class NextcloudProvisioningClient(
         }
     }
 
+    /// <summary>
+    /// One request to an app's own (non-OCS) route with the console's account, e.g. integration_openai's admin settings.
+    /// Such routes answer plain JSON, not an OCS envelope, so the result is the HTTP status. <c>OCS-APIRequest</c> still
+    /// exempts it from Nextcloud's CSRF check.
+    /// </summary>
+    public async Task<Result<int>> SendAppAsync(HttpMethod method, string path, JsonObject body, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(method);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        ArgumentNullException.ThrowIfNull(body);
+        using var request = new HttpRequestMessage(method, Url(path))
+        {
+            Content = new StringContent(body.ToJsonString(), Encoding.UTF8, MediaTypeNames.Application.Json),
+        };
+        request.Headers.Authorization = BasicCredential();
+        request.Headers.Add("OCS-APIRequest", "true");
+        request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue(MediaTypeNames.Application.Json));
+        try
+        {
+            using var response = await http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+            {
+                LogFailed(logger, method.Method, (int)response.StatusCode, null);
+            }
+
+            return (int)response.StatusCode;
+        }
+        catch (HttpRequestException ex)
+        {
+            LogUnreachable(logger, method.Method, ex.Message);
+            return Error.BackendUnavailable("Nextcloud is unreachable.");
+        }
+        catch (Exception ex) when (ex is TimeoutException or ExecutionRejectedException || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
+        {
+            LogUnreachable(logger, method.Method, "timed out");
+            return Error.BackendUnavailable("Nextcloud timed out.");
+        }
+    }
+
     internal Uri Url(string path)
     {
         var baseUrl = options.Value.BaseUrl ?? throw new InvalidOperationException("NextcloudProvisioning:BaseUrl is not configured.");

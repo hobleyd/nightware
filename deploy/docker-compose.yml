@@ -506,6 +506,9 @@ services:
       # The change-notification store, to list and remove subscriptions (never the sealing key: the console
       # opens no credential).
       Subscriptions__ConnectionString: Host=subscriptions-db;Database=subscriptions;Username=subscriptions;Password=${SUBSCRIPTIONS_DB_PASSWORD:-}
+      # Where Stalwart reaches the console's spam hook, and the network whose mail skips it (ADR 0010 D3).
+      Ai__SpamHookUrl: http://nightware-admin:8080/internal/spam-hook
+      Ai__SkipNetworks__0: ${DOCKER_SUBNET:-172.31.250.0/24}
       ForwardedHeaders__KnownNetworks__0: ${DOCKER_SUBNET:-172.31.250.0/24}
       SSL_CERT_FILE: ${NIGHTWARE_SSL_CERT_FILE:-/certs/caddy-root.crt}
     volumes:
