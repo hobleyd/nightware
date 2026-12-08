@@ -189,7 +189,12 @@ move alone.
   prepends its own) and the envelope domain from `Return-Path`. "Missed" is a
   report the filter did not file as junk, the set to tune a model or threshold on.
 - *Sent as your own domains:* a report whose From is one of the deployment's
-  domains (or a subdomain) and did not pass DMARC is listed first.
+  domains (or a subdomain) with a recorded DMARC result other than pass is
+  listed first. Mail between your own mailboxes has no
+  `Authentication-Results`, so it is never flagged.
+- *Missed:* a report counts as let through only when a verdict was recorded
+  (Stalwart's own topmost `X-Spam-Status`, or the hook's) and neither flagged
+  it; a message with neither is "not recorded".
 - *Remove from mailboxes:* the copies of a report (same `Message-ID`, or the
   same sender address and subject within 7 days of it). The server is asked
   for the sender's mail within 7 days of the report and both are compared
@@ -198,12 +203,12 @@ move alone.
   every mailbox the admin may act on. The page lists them; confirming finds
   them again and moves those in the Inbox or another folder to Junk. Junk,
   Deleted Items, Sent and Drafts are left alone; nothing is deleted or marked
-  as a report.
+  as a report. A whole own domain (or one around it) cannot be removed.
 - *Block:* global admins add a domain to Stalwart's in-memory `spam-block`
   lookup (`x:MemoryLookupKey`, the domain and `*.domain`, then
   `ReloadLookupStores`). The MAIL FROM stage refuses unauthenticated senders
-  whose *envelope* domain is in it (`550 5.7.1`; verified on 1.1.0, including
-  the reload being needed). The page offers the envelope domains a report was
+  whose *envelope* domain is in it (`550 5.7.1`; verified on 1.1.0 with the
+  reload sent; a key without the reload was not tried). The page offers the envelope domains a report was
   sent through. Own domains, and any domain within or containing one, are refused.
 - *Details:* headers, links shown inert (`hxxps`, `[.]`) with their real hosts,
   attachment names and the text, for a message that still carries a mark; the
@@ -218,10 +223,18 @@ move alone.
   full by the façade (verified). A user's own report has no Graph carrier
   (the `$phishing` keyword is not exposed), so the warning follows the filter's
   verdict only; the reported message is in Junk anyway.
-- *Permissions:* reading and moving other accounts' mail needs the console
-  account to be a Stalwart administrator (the default,
-  `ADMIN_GLOBAL_ADMINS_ADMINISTER_SERVERS=true`); the custom role gains the
-  lookup-key and reload permissions but not cross-account mail.
+- *Permissions:* the dev stack's console account is a Stalwart administrator
+  (`ADMIN_GLOBAL_ADMINS_ADMINISTER_SERVERS=true`, the default), and everything
+  here was verified with it. The custom role (`false`) gains the lookup-key and
+  reload permissions in `configure.sh`; that change has not been applied to a
+  running Stalwart, and whether that role can read other accounts' mail at all
+  was not probed.
+- *Training:* a console move into Junk creates a spam training sample, as a
+  user's move does (verified); a report of a message already in Junk creates
+  none, since nothing moves.
+- *Subdomains:* the domain key and the `*.domain` glob together refuse a
+  subdomain's sender (verified with both present); the glob alone was not
+  tested.
 
 ### D7 — Deploy
 `configure.sh` always installs integration_openai and keeps `core:text2speech`

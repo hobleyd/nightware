@@ -105,12 +105,13 @@ public sealed class ListReportedThreats(IAdminActor actor, PhishingScope scopes,
         return list;
     }
 
-    /// <summary>From one of <paramref name="own"/> domains (or a subdomain) and DMARC did not pass.</summary>
+    /// <summary>From one of <paramref name="own"/> domains (or a subdomain) with a recorded DMARC result that is not a pass.</summary>
     public static bool Impersonates(ReportedThreat report, IReadOnlySet<string> own)
     {
         ArgumentNullException.ThrowIfNull(report);
         ArgumentNullException.ThrowIfNull(own);
-        return report.FromDomain is { } domain && SenderDomains.WithinAny(domain, own) && report.Dmarc != "pass";
+        // No recorded result is not a failure: mail between your own mailboxes carries no Authentication-Results.
+        return report.FromDomain is { } domain && SenderDomains.WithinAny(domain, own) && report.Dmarc is { } dmarc && dmarc != "pass";
     }
 }
 
@@ -177,9 +178,19 @@ public sealed class RemoveCampaign(IAdminActor actor, PhishingScope scopes, IRep
         }
 
         var resolved = await scopes.ResolveAsync(cancellationToken).ConfigureAwait(false);
-        return resolved.IsSuccess
-            ? await reports.FindAsync(match, resolved.Value.Scope, cancellationToken).ConfigureAwait(false)
-            : resolved.Error;
+        if (!resolved.IsSuccess)
+        {
+            return resolved.Error;
+        }
+
+        if (match.IsDomain && resolved.Value.OwnDomains.Any(o => SenderDomains.Within(match.FromDomain!, o) || SenderDomains.Within(o, match.FromDomain!)))
+        {
+            return Error.Validation(
+                $"{match.FromDomain} is, or contains, one of your own mail domains: removing all its mail would take your own. Find a reported message's copies instead.",
+                "domain");
+        }
+
+        return await reports.FindAsync(match, resolved.Value.Scope, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<Result<CampaignRemoval>> ExecuteAsync(CampaignMatch match, CancellationToken cancellationToken)

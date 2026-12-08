@@ -109,6 +109,15 @@ public sealed class PhishingActionPageTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_whole_own_domain_is_refused_before_anything_is_searched()
+    {
+        using HttpResponseMessage page = await _host.ClientAs(ConsoleHost.GlobalAdmin).GetAsync("/phishing/remove?domain=acme.example", Ct);
+
+        (await page.Content.ReadAsStringAsync(Ct)).ShouldContain("one of your own mail domains");
+        await _host.ReportedThreats.DidNotReceiveWithAnyArgs().FindAsync(default!, default!, Ct);
+    }
+
+    [Fact]
     public void The_notice_counts_and_names_failures()
     {
         RemoveModel.RemovedNotice(new CampaignRemoval(1, [])).ShouldBe("1 message was moved to Junk.");

@@ -75,10 +75,11 @@ public sealed class ListReportedThreatsTests
 
     [Theory]
     [InlineData("ceo@acme.example", "fail", true)]
-    [InlineData("ceo@mail.acme.example", null, true)]
+    [InlineData("ceo@mail.acme.example", "none", true)]
+    [InlineData("ceo@acme.example", null, false)]
     [InlineData("ceo@acme.example", "pass", false)]
     [InlineData("ceo@notacme.example", "fail", false)]
-    public void Impersonation_is_an_own_domain_or_subdomain_without_dmarc_pass(string from, string? dmarc, bool impersonates) =>
+    public void Impersonation_is_an_own_domain_or_subdomain_with_a_recorded_dmarc_result_other_than_pass(string from, string? dmarc, bool impersonates) =>
         ListReportedThreats.Impersonates(Report("a@other.example", from) with { Dmarc = dmarc }, new HashSet<string> { "acme.example" }).ShouldBe(impersonates);
 
     [Fact]
@@ -98,13 +99,16 @@ public sealed class ListReportedThreatsTests
     }
 
     [Fact]
-    public void A_report_the_filter_did_not_send_to_junk_counts_as_missed()
+    public void A_report_counts_as_missed_only_when_a_filter_recorded_a_verdict_and_none_flagged_it()
     {
         var reports = new ReportedThreats(
         [
             Report("a@acme.example", "x@b.example"),
             Report("a@acme.example", "x@b.example") with { Verdict = new FilterVerdict("legitimate", 0.99, false) },
-            Report("a@acme.example", "x@b.example") with { Verdict = new FilterVerdict("phishing", 0.97, true) },
+            Report("a@acme.example", "x@b.example") with { Verdict = new FilterVerdict("legitimate", 0.99, false), SpamFlagged = true },
+            Report("a@acme.example", "x@b.example") with { SpamFlagged = false },
+            Report("a@acme.example", "x@b.example") with { SpamFlagged = true },
+            Report("a@acme.example", "x@b.example") with { Verdict = new FilterVerdict("phishing", 0.97, true), SpamFlagged = false },
         ], [], false);
 
         reports.MissedByFilter.ShouldBe(2);

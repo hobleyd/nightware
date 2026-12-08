@@ -98,6 +98,19 @@ public sealed class PhishingActionsTests
             .ShouldBe(new CampaignMatch { InternetMessageId = "m", FromAddress = "x@b.example", Subject = "Pay now", Around = Monday });
     }
 
+    [Theory]
+    [InlineData("acme.example")]
+    [InlineData("mail.acme.example")]
+    [InlineData("example")]
+    public async Task A_whole_own_domain_or_one_around_it_cannot_be_removed(string domain)
+    {
+        _bed.ActAsGlobal();
+
+        (await Remove.PreviewAsync(CampaignMatch.Domain(domain), Ct)).Error!.Kind.ShouldBe(ErrorKind.Validation);
+        (await Remove.ExecuteAsync(CampaignMatch.Domain(domain), Ct)).IsSuccess.ShouldBeFalse();
+        await _reports.DidNotReceiveWithAnyArgs().FindAsync(default!, default!, Ct);
+    }
+
     [Fact]
     public async Task Nothing_movable_moves_nothing()
     {

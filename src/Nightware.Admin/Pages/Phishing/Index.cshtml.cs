@@ -101,17 +101,23 @@ public sealed class IndexModel(IAdminActor actor, ListReportedThreats list, Bloc
         };
     }
 
-    /// <summary>The spam filter's verdict in words: what it said, and whether that sent the message to Junk.</summary>
+    /// <summary>What the filters said on arrival: the mail server's own, then the AI hook's, each when recorded.</summary>
     public static string Verdict(ReportedThreat report)
     {
         ArgumentNullException.ThrowIfNull(report);
-        if (report.Verdict is not { } v)
+        var said = new List<string>();
+        if (report.SpamFlagged is { } flagged)
         {
-            return "Not classified";
+            said.Add(flagged ? "Mail server: spam" : "Mail server: not spam");
         }
 
-        string p = v.Confidence is { } c ? string.Create(CultureInfo.InvariantCulture, $" {c:0.00}") : string.Empty;
-        return (v.Junk ? "Junk: " : "Missed: ") + v.Category.Replace('_', ' ') + p;
+        if (report.Verdict is { } v)
+        {
+            string p = v.Confidence is { } c ? string.Create(CultureInfo.InvariantCulture, $" {c:0.00}") : string.Empty;
+            said.Add($"AI: {v.Category.Replace('_', ' ')}{p}" + (v.Junk ? string.Empty : " (let through)"));
+        }
+
+        return said.Count == 0 ? "Not recorded" : string.Join("; ", said);
     }
 
     public bool Blocks(string domain) => Blocked.Any(b => Application.Administration.Phishing.SenderDomains.Within(domain, b.Domain));

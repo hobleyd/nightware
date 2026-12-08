@@ -24,7 +24,7 @@ else
     {
         <div class="warning">
             <h2>Sent as your own domains</h2>
-            <p><strong>Someone is sending mail as one of your domains, and it failed DMARC.</strong> Check the domain's DMARC policy on its DNS page: with <code>p=reject</code>, other mail systems refuse this mail too. The DMARC reports page says where it was sent from.</p>
+            <p><strong>Someone is sending mail as one of your domains, and the mail server recorded it as failing DMARC.</strong> Check the domain's DMARC policy on its DNS page: with <code>p=reject</code>, other mail systems refuse this mail too. The DMARC reports page says where it was sent from.</p>
             <ul>
             @foreach (var m in r.Impersonations)
             {
@@ -77,16 +77,16 @@ else
     <p class="hint">A block refuses mail by the domain it was <em>sent through</em> (the envelope sender, which SMTP sees), not the From address a reader sees; the two differ when a sender uses a mailing service.</p>
 
     <h2>Reports</h2>
-    <p class="hint">@r.Reports.Count reported, @r.MissedByFilter of them let through by the spam filter. “Missed” is what the filter said on arrival; those are the ones to tune it on.</p>
+    <p class="hint">@r.Reports.Count reported; @r.MissedByFilter of them reached the inbox because neither the mail server's spam filter nor the AI service flagged them on arrival. Those are the ones to tune the filters on. “Not recorded” means the message carries no verdict (for example, mail between your own mailboxes).</p>
     <table aria-label="Reported messages">
-        <thead><tr><th>Received</th><th>Reported as</th><th>Spam filter</th><th>DMARC</th><th>From</th><th>Subject</th><th>Mailbox</th><th>Now in</th><th>Actions</th></tr></thead>
+        <thead><tr><th>Received</th><th>Reported as</th><th>Filters on arrival</th><th>DMARC</th><th>From</th><th>Subject</th><th>Mailbox</th><th>Now in</th><th>Actions</th></tr></thead>
         <tbody>
         @foreach (var m in Model.PageOfReports)
         {
             <tr>
                 <td>@IndexModel.When(m.ReceivedAt)</td>
                 <td data-label="Reported as"><span class="chip error">@(m.Category == ReportedThreat.Malware ? "Malware" : "Phishing")</span></td>
-                <td data-label="Spam filter">@if (m.MissedByFilter) { <span class="chip pending">@IndexModel.Verdict(m)</span> } else { @IndexModel.Verdict(m) }</td>
+                <td data-label="Filters on arrival">@if (m.MissedByFilter) { <span class="chip pending">@IndexModel.Verdict(m)</span> } else { @IndexModel.Verdict(m) }</td>
                 <td data-label="DMARC">@(m.Dmarc ?? "—")</td>
                 <td data-label="From">@IndexModel.Sender(m)</td>
                 <td data-label="Subject"><a asp-page="/Phishing/Message" asp-route-mailbox="@m.Mailbox" asp-route-id="@m.Id">@(string.IsNullOrWhiteSpace(m.Subject) ? "(no subject)" : m.Subject)</a></td>

@@ -85,9 +85,9 @@ not just one route.
      by an absolute **beta** URL, `messageUrl`, which the server must parse.
 
    After the 0.4 hook both use the account's beta root. The hook also makes
-   threat submission and SharePoint/OneDrive previews (`/shares/...`)
-   Microsoft-only, so a Nightware account never sends them. They stay in the
-   inventory, marked 5B, as candidates to defer.
+   SharePoint/OneDrive previews (`/shares/...`) Microsoft-only, so a Nightware
+   account never sends them. Threat submission was Microsoft-only too until
+   nightmail aebc3a31; NightMail Server accounts now send it (ADR 0010 D6).
 5. **`Prefer` headers.** These are the only two values sent:
    - `outlook.timezone="UTC"`, sent on `calendarView`, `events/{id}` and the
      reading-pane `messages/{id}` (eventMessage start/end).
@@ -467,7 +467,7 @@ operation:
 - Client reads: `internetMessageHeaders[].{name,value}`, `body.content`
 - On error: All failures swallowed (falls back to the HTML body).
 - Call sites: `…/remote/graph_api_datasource_impl.dart:623`
-- Notes: Issued in parallel with mail.messages.get. If the first Content-Type header in internetMessageHeaders starts with text/plain, body.content (rendered as text because of the Prefer header) replaces the HTML body. Any failure → ignored.
+- Notes: Issued in parallel with mail.messages.get. If the first Content-Type header in internetMessageHeaders starts with text/plain, body.content (rendered as text because of the Prefer header) replaces the HTML body. The last X-Nightware-AI header, when its category is phishing or malware with junk=yes, sets the reading pane's threat warning (nightmail aba0a9e3); Nightware returns every header, X- ones included. Any failure → ignored.
 - Fixture: `tests/Nightware.Conformance.Tests/Fixtures/mail.messages.get-plain-text-body.json`
 
 #### `mail.messages.get-mime`
@@ -1238,7 +1238,7 @@ operation:
 - Request body: `@odata.type '#microsoft.graph.security.emailUrlThreatSubmission'`; `category 'phishing'`; `recipientEmailAddress (mailbox's mail/UPN)`; `messageUrl 'https://graph.microsoft.com/beta/users/{userIdOrAddress}/messages/{messageId}' (absolute, hardcoded host)`
 - On error: _mapDioException; the presentation layer maps a missing grant to PhishingReportAccessNotGranted before calling.
 - Call sites: `…/remote/graph_api_datasource_impl.dart:2650`, `…/remote/graph_api_datasource_impl.dart:2692`
-- Notes: Absolute URL https://graph.microsoft.com/beta/security/threatSubmission/emailThreats. The message is named by messageUrl, an absolute Graph BETA URL whose host is hardcoded to graph.microsoft.com and whose user segment is the directory id (own mailbox, from GET /me?$select=id,mail,userPrincipalName) or the shared mailbox address. The server must parse users/{id}/messages/{id} out of it. Submitted BEFORE the junk move (move changes the Graph id). Response body ignored. Microsoft-only in the client (needs ThreatSubmission.ReadWrite); gated off for Nightware accounts today. Nightware implements it (ADR 0010 D6): the message is moved into Junk (spam, phishing, malware) or the Inbox (notJunk) as the caller, which trains Stalwart's spam classifier; status is succeeded, not pending, since the move is done before the answer.
+- Notes: Absolute URL https://graph.microsoft.com/beta/security/threatSubmission/emailThreats. The message is named by messageUrl, an absolute Graph BETA URL whose host is hardcoded to graph.microsoft.com and whose user segment is the directory id (own mailbox, from GET /me?$select=id,mail,userPrincipalName) or the shared mailbox address. The server must parse users/{id}/messages/{id} out of it. Submitted BEFORE the junk move (move changes the Graph id). Response body ignored. On Microsoft accounts it needs ThreatSubmission.ReadWrite; NightMail Server accounts send it with their own token (nightmail aebc3a31) and fall back to the junk move alone on 501. Nightware implements it (ADR 0010 D6): the message is moved into Junk (spam, phishing, malware) or the Inbox (notJunk) as the caller, which trains Stalwart's spam classifier; status is succeeded, not pending, since the move is done before the answer. phishing and malware also set the $phishing/$malware keyword (the console's phishing report list); notJunk and any move into the Inbox clear them.
 - Fixture: `tests/Nightware.Conformance.Tests/Fixtures/security.threat-submission.email-threats.create.json`
 
 ### Phase 11 — JSON batching (Graph parity)

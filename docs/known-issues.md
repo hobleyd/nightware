@@ -224,9 +224,19 @@ what a fix needs. Ordered by impact within each section.
 ## Threat submission (ADR 0010 D6)
 `beta/security/threatSubmission/emailThreats` is implemented as the caller's
 own move into Junk (or the Inbox for `notJunk`), which trains Stalwart's spam
-classifier. NightMail still gates the call off for NightMail Server accounts
-(it makes the junk move itself), so today only other Graph clients send it.
-The answer's `status` is `succeeded`, not Microsoft's `pending`.
+classifier; phishing and malware are also marked for the console's phishing
+report list. NightMail sends it for NightMail Server accounts too. The
+answer's `status` is `succeeded`, not Microsoft's `pending`.
+- **A report has no time of its own.** The mark lives on the message; the list
+  shows when the message arrived, and who reported it is in the API's audit log
+  (`Nightware.Audit.ThreatReports`), not on the page.
+- **A report's own mark is not visible to Graph clients.** NightMail's warning
+  follows the spam filter's verdict header, not the user's report.
+- **The phishing list reads every mailbox in scope** (8 at a time, kept for 2
+  minutes). Fine for a small deployment; a large one would want an index.
+- **Copies are found by sender within a week of the report**, then compared by
+  Message-ID or exact subject: Stalwart 1.1.0 does not match Message-ID in a
+  header search.
 
 ## Admin console (phase 8)
 

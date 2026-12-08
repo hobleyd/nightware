@@ -415,6 +415,7 @@ internal sealed partial class StalwartReportedThreats(IStalwartManagementClient 
             InternetMessageId = email.MessageId is { Count: > 0 } ids ? ids[0] : null,
             EnvelopeDomain = ReportedThreat.DomainOf(ReturnPath(headers)),
             Verdict = Verdict(headers),
+            SpamFlagged = SpamFlagged(headers),
             Dmarc = Dmarc(headers),
         };
     }
@@ -437,6 +438,16 @@ internal sealed partial class StalwartReportedThreats(IStalwartManagementClient 
         double? p = parts.FirstOrDefault(static x => x.StartsWith("p=", StringComparison.Ordinal)) is { } pp
             && double.TryParse(pp[2..], NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed) ? parsed : null;
         return new FilterVerdict(parts[0].ToLowerInvariant(), p, parts.Any(static x => x.Equals("junk=yes", StringComparison.OrdinalIgnoreCase)));
+    }
+
+    /// <summary>The mail server's own verdict: the topmost <c>X-Spam-Status</c> (<c>Yes</c> or <c>No</c>), which Stalwart prepends.</summary>
+    internal static bool? SpamFlagged(IReadOnlyList<EmailHeaderValue> headers)
+    {
+        string? value = headers.FirstOrDefault(static h => string.Equals(h.Name, "X-Spam-Status", StringComparison.OrdinalIgnoreCase))?.Value?.Trim();
+        return value is null ? null
+            : value.StartsWith("Yes", StringComparison.OrdinalIgnoreCase) ? true
+            : value.StartsWith("No", StringComparison.OrdinalIgnoreCase) ? false
+            : null;
     }
 
     /// <summary>DMARC from the topmost <c>Authentication-Results</c>: the one Stalwart prepended on delivery.</summary>

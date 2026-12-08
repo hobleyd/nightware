@@ -14,7 +14,7 @@
         <tr><th scope="row">From</th><td>@IndexModel.Sender(r)</td></tr>
         <tr><th scope="row">Sent through</th><td>@(r.EnvelopeDomain ?? "—")</td></tr>
         <tr><th scope="row">Received</th><td>@IndexModel.When(r.ReceivedAt)</td></tr>
-        <tr><th scope="row">Spam filter</th><td>@IndexModel.Verdict(r)</td></tr>
+        <tr><th scope="row">Filters on arrival</th><td>@IndexModel.Verdict(r)</td></tr>
         <tr><th scope="row">DMARC</th><td>@(r.Dmarc ?? "not recorded")@(r.ImpersonatesOwnDomain ? " — sent as one of your own domains" : "")</td></tr>
         <tr><th scope="row">Now in</th><td>@(r.Folder ?? "—")</td></tr>
     </tbody>

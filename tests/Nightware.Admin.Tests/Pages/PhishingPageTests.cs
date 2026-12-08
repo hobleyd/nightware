@@ -45,10 +45,10 @@ public sealed class PhishingPageTests : IAsyncDisposable
         html.ShouldContain("Wire transfer");
         html.ShouldContain("Some senders reached more than one mailbox");
         html.ShouldContain("Block bulk.example");
-        html.ShouldContain("Missed: legitimate 0.99");
-        html.ShouldContain("Junk: malware 0.90");
-        html.ShouldContain("Not classified");
-        html.ShouldContain("2 of them let through by the spam filter");
+        html.ShouldContain("AI: legitimate 0.99 (let through)");
+        html.ShouldContain("AI: malware 0.90");
+        html.ShouldContain("Not recorded");
+        html.ShouldContain("1 of them reached the inbox");
         html.ShouldContain("href=\"/phishing/message?mailbox=alice@acme.example&amp;id=e1\"");
         html.ShouldContain("href=\"/phishing/remove?domain=paypa1.example\"");
         html.ShouldContain("worse.example");
@@ -118,7 +118,10 @@ public sealed class PhishingPageTests : IAsyncDisposable
     {
         IndexModel.Sender(Phish with { FromAddress = null }).ShouldBe("PayPal");
         IndexModel.Sender(Phish with { FromName = null, FromAddress = null }).ShouldBe("(no sender)");
-        IndexModel.Verdict(Phish with { Verdict = new FilterVerdict("bulk_spam", null, true) }).ShouldBe("Junk: bulk spam");
+        IndexModel.Verdict(Phish with { Verdict = new FilterVerdict("bulk_spam", null, true) }).ShouldBe("AI: bulk spam");
+        IndexModel.Verdict(Phish with { Verdict = null, SpamFlagged = true }).ShouldBe("Mail server: spam");
+        IndexModel.Verdict(Phish with { SpamFlagged = false }).ShouldBe("Mail server: not spam; AI: legitimate 0.99 (let through)");
+        IndexModel.Verdict(Phish with { Verdict = null }).ShouldBe("Not recorded");
         IndexModel.When(null).ShouldBe("—");
         IndexModel.When(Monday).ShouldBe("7 Dec 2026 09:30 UTC");
     }

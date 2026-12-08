@@ -28,13 +28,16 @@ public sealed record ReportedThreat(
     /// <summary>The envelope sender's domain (<c>Return-Path</c>): what a sender block applies to.</summary>
     public string? EnvelopeDomain { get; init; }
 
-    /// <summary>The spam hook's verdict on arrival; null when the message was not classified.</summary>
+    /// <summary>The AI spam hook's verdict on arrival; null when the hook did not classify it (AI off, native mode, or skipped).</summary>
     public FilterVerdict? Verdict { get; init; }
+
+    /// <summary>The mail server's own spam filter on arrival (its <c>X-Spam-Status</c>); null when not recorded.</summary>
+    public bool? SpamFlagged { get; init; }
 
     /// <summary>DMARC as the mail server found it on arrival (<c>pass</c>, <c>fail</c>, <c>none</c> …); null when not recorded.</summary>
     public string? Dmarc { get; init; }
 
-    /// <summary>The From domain is one of the deployment's own and DMARC did not pass: someone is sending as you.</summary>
+    /// <summary>The From domain is one of the deployment's own and DMARC was recorded as not passing: someone is sending as you.</summary>
     public bool ImpersonatesOwnDomain { get; init; }
 
     /// <summary>The sender's domain, lower case; null without a sender address.</summary>
@@ -43,8 +46,11 @@ public sealed record ReportedThreat(
     /// <summary>The mailbox's own domain, lower case.</summary>
     public string? MailboxDomain => DomainOf(Mailbox);
 
-    /// <summary>The filter let it through: not classified, or classified as something that is not junk.</summary>
-    public bool MissedByFilter => Verdict is null || !Verdict.Junk;
+    /// <summary>
+    /// The filters recorded a verdict and neither sent it to Junk: the mail server's own did not flag it and the AI hook,
+    /// if it ran, did not file it. A message with no recorded verdict at all is not counted either way.
+    /// </summary>
+    public bool MissedByFilter => (SpamFlagged is not null || Verdict is not null) && SpamFlagged != true && Verdict?.Junk != true;
 
     public static string? DomainOf(string? address) =>
         address is not null && address.LastIndexOf('@') is var at and >= 0 && at < address.Length - 1

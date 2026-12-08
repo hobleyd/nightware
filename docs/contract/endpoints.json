@@ -630,7 +630,7 @@
     "clientCallSites": [
       "lib/data/datasources/remote/graph_api_datasource_impl.dart:623"
     ],
-    "notes": "Issued in parallel with mail.messages.get. If the first Content-Type header in internetMessageHeaders starts with text/plain, body.content (rendered as text because of the Prefer header) replaces the HTML body. Any failure → ignored."
+    "notes": "Issued in parallel with mail.messages.get. If the first Content-Type header in internetMessageHeaders starts with text/plain, body.content (rendered as text because of the Prefer header) replaces the HTML body. The last X-Nightware-AI header, when its category is phishing or malware with junk=yes, sets the reading pane's threat warning (nightmail aba0a9e3); Nightware returns every header, X- ones included. Any failure → ignored."
   },
   {
     "id": "mail.messages.get-mime",
@@ -3424,7 +3424,7 @@
       "lib/data/datasources/remote/graph_api_datasource_impl.dart:2650",
       "lib/data/datasources/remote/graph_api_datasource_impl.dart:2692"
     ],
-    "notes": "Absolute URL https://graph.microsoft.com/beta/security/threatSubmission/emailThreats. The message is named by messageUrl, an absolute Graph BETA URL whose host is hardcoded to graph.microsoft.com and whose user segment is the directory id (own mailbox, from GET /me?$select=id,mail,userPrincipalName) or the shared mailbox address. The server must parse users/{id}/messages/{id} out of it. Submitted BEFORE the junk move (move changes the Graph id). Response body ignored. Microsoft-only in the client (needs ThreatSubmission.ReadWrite); gated off for Nightware accounts today. Nightware implements it (ADR 0010 D6): the message is moved into Junk (spam, phishing, malware) or the Inbox (notJunk) as the caller, which trains Stalwart's spam classifier; status is succeeded, not pending, since the move is done before the answer."
+    "notes": "Absolute URL https://graph.microsoft.com/beta/security/threatSubmission/emailThreats. The message is named by messageUrl, an absolute Graph BETA URL whose host is hardcoded to graph.microsoft.com and whose user segment is the directory id (own mailbox, from GET /me?$select=id,mail,userPrincipalName) or the shared mailbox address. The server must parse users/{id}/messages/{id} out of it. Submitted BEFORE the junk move (move changes the Graph id). Response body ignored. On Microsoft accounts it needs ThreatSubmission.ReadWrite; NightMail Server accounts send it with their own token (nightmail aebc3a31) and fall back to the junk move alone on 501. Nightware implements it (ADR 0010 D6): the message is moved into Junk (spam, phishing, malware) or the Inbox (notJunk) as the caller, which trains Stalwart's spam classifier; status is succeeded, not pending, since the move is done before the answer. phishing and malware also set the $phishing/$malware keyword (the console's phishing report list); notJunk and any move into the Inbox clear them."
   },
   {
     "id": "batch.post",

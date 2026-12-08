@@ -17,7 +17,7 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
 
     /// <summary>Headers in the order Stalwart 1.1.0 stored a message delivered through the hook (verified 2026-12-08).</summary>
     private const string Delivered = """
-        [{"name":"Delivered-To","value":" alice@acme.example"},{"name":"Received","value":" from mx.bulk.example"},
+        [{"name":"Delivered-To","value":" alice@acme.example"},{"name":"X-Spam-Status","value":" Yes"},{"name":"Received","value":" from mx.bulk.example"},
          {"name":"Authentication-Results","value":" mail.acme.example;\r\n\tspf=pass;\r\n\tdmarc=fail (p=reject) header.from=paypa1.example"},
          {"name":"Return-Path","value":" <bounce@bulk.example>"},{"name":"From","value":" PayPal <security@paypa1.example>"},
          {"name":"Authentication-Results","value":" forged; dmarc=pass"},
@@ -67,6 +67,7 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
         phish.EnvelopeDomain.ShouldBe("bulk.example");
         phish.Dmarc.ShouldBe("fail");
         phish.Verdict.ShouldBe(new FilterVerdict("phishing", 0.97, true));
+        phish.SpamFlagged.ShouldBe(true);
         list.Reports[0].Verdict.ShouldBeNull();
         var filter = _host.Calls("Email/query").ShouldHaveSingleItem()[1]!["filter"]!;
         filter["conditions"]!.AsArray().Select(static c => c!["hasKeyword"]!.GetValue<string>()).ShouldBe(["$phishing", "$malware"]);
@@ -243,6 +244,10 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
         StalwartReportedThreats.Verdict(headers).ShouldBe(new FilterVerdict("bulk_spam", null, true));
         StalwartReportedThreats.Verdict(Headers(("X-Nightware-AI", " "))).ShouldBeNull();
         StalwartReportedThreats.Dmarc([]).ShouldBeNull();
+        StalwartReportedThreats.SpamFlagged(Headers(("X-Spam-Status", " Yes"), ("X-Spam-Status", " No"))).ShouldBe(true);
+        StalwartReportedThreats.SpamFlagged(Headers(("X-Spam-Status", " No, score=1.2"))).ShouldBe(false);
+        StalwartReportedThreats.SpamFlagged(Headers(("X-Spam-Status", " maybe"))).ShouldBeNull();
+        StalwartReportedThreats.SpamFlagged([]).ShouldBeNull();
     }
 
     [Fact]

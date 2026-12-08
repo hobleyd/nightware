@@ -52,7 +52,7 @@ else
             <label class="choice"><input type="checkbox" name="confirm" value="true" required> Move @c.Movable @(c.Movable == 1 ? "message" : "messages") in @c.Mailboxes @(c.Mailboxes == 1 ? "mailbox" : "mailboxes") to Junk</label>
             <button type="submit">Move to Junk</button>
         </form>
-        <p class="hint">Nothing is deleted: people can still find them in Junk Email. The search runs again when you confirm.</p>
+        <p class="hint">Nothing is deleted: people can still find them in Junk Email. Each move into Junk also counts as a spam example for the mail server's own filter, as when a person moves a message there. The search runs again when you confirm.</p>
     }
 }
 <p><a asp-page="/Phishing/Index">Back to phishing reports</a></p>
