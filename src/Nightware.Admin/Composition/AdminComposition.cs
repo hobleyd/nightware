@@ -110,6 +110,10 @@ public static partial class AdminComposition
         services.TryAddSingleton(ai);
         services.TryAddSingleton(TimeProvider.System);
         services.AddHostedService<JunkFilingSweep>();
+        var phishing = new Nightware.Application.Administration.Phishing.PhishingOptions();
+        configuration.GetSection(Nightware.Application.Administration.Phishing.PhishingOptions.SectionName).Bind(phishing);
+        services.TryAddSingleton(phishing);
+        services.AddHostedService<ReportedThreatsRefresh>();
         services.AddConsoleBackends(configuration);
         services.AddHttpClient<IGrafanaStatus, GrafanaStatus>(static http => http.Timeout = GrafanaStatus.Timeout);
         return services;

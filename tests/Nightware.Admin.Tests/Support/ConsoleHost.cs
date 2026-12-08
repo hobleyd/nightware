@@ -40,6 +40,8 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
 
     public ConsoleHost()
     {
+        // The background report refresh would race each test's stubs; pages read the list themselves.
+        Settings["Phishing:RefreshInterval"] = "00:00:00";
         PublicDns.ResolveAsync(default!, default).ReturnsForAnyArgs(Error.NotFound("not in public DNS"));
         MailAi.GetAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.MailAiState(false, Nightware.Domain.Administration.MailAiMode.Off));
         GroupwareAi.GetAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.GroupwareAiState(false));

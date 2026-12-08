@@ -38,6 +38,8 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
 
     private void Accounts(params string[] accounts) => _host.Stub("x:Account/query", StalwartManagementTestHost.AccountPage(accounts));
 
+    private void FoldersStub() => _host.Stub("Mailbox/get", "[" + Folders.Replace("c2", "c0", StringComparison.Ordinal) + "]");
+
     private const string Alice = """{"id":"a1","@type":"User","name":"alice","emailAddress":"alice@acme.example"}""";
 
     private const string Bob = """{"id":"b1","@type":"User","name":"bob","emailAddress":"bob@other.example"}""";
@@ -55,9 +57,9 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
             [["Email/query",{"accountId":"a1","ids":["e1","e2"],"position":0,"queryState":"q"},"c0"],
              ["Email/get",{"accountId":"a1","state":"s","list":[
                {"id":"e1","from":[{"name":"PayPal","email":"security@paypa1.example"}],"subject":"Limited","receivedAt":"2026-12-07T09:00:00Z","keywords":{"$phishing":true,"$seen":true},"mailboxIds":{"j":true},"messageId":["m1@paypa1.example"],"headers":{{{Delivered}}}},
-               {"id":"e2","from":[{"name":null,"email":"x@bad.example"}],"subject":"Invoice","receivedAt":"2026-12-08T09:00:00Z","keywords":{"$malware":true},"mailboxIds":{"f":true}}],"notFound":[]},"c1"],
-             {{{Folders}}}]
+               {"id":"e2","from":[{"name":null,"email":"x@bad.example"}],"subject":"Invoice","receivedAt":"2026-12-08T09:00:00Z","keywords":{"$malware":true},"mailboxIds":{"f":true}}],"notFound":[]},"c1"]]
             """);
+        FoldersStub();
 
         ReportedThreats list = (await Reports.ListAsync(MailboxScope.All, 10, Ct)).Value;
 
@@ -77,7 +79,7 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
     public async Task Only_the_mailboxes_in_scope_are_read()
     {
         Accounts(Alice, Bob);
-        _host.Stub("Email/query", $$$"""[["Email/query",{"ids":[]},"c0"],["Email/get",{"accountId":"a1","state":"s","list":[],"notFound":[]},"c1"],{{{Folders}}}]""");
+        _host.Stub("Email/query", """[["Email/query",{"ids":[]},"c0"],["Email/get",{"accountId":"a1","state":"s","list":[],"notFound":[]},"c1"]]""");
 
         await Reports.ListAsync(new MailboxScope(new HashSet<string> { "acme.example" }), 10, Ct);
 
@@ -92,9 +94,9 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
             [["Email/query",{"accountId":"a1","ids":["e1","e2"],"position":0,"queryState":"q"},"c0"],
              ["Email/get",{"accountId":"a1","state":"s","list":[
                {"id":"e1","subject":"One","receivedAt":"2026-12-07T09:00:00Z","keywords":{"$phishing":true},"mailboxIds":{"j":true}},
-               {"id":"e2","subject":"Two","receivedAt":"2026-12-08T09:00:00Z","keywords":{"$phishing":true},"mailboxIds":{"j":true}}],"notFound":[]},"c1"],
-             {{{Folders}}}]
+               {"id":"e2","subject":"Two","receivedAt":"2026-12-08T09:00:00Z","keywords":{"$phishing":true},"mailboxIds":{"j":true}}],"notFound":[]},"c1"]]
             """);
+        FoldersStub();
 
         ReportedThreats list = (await Reports.ListAsync(MailboxScope.All, 1, Ct)).Value;
 
@@ -106,12 +108,45 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
     public async Task A_mailbox_that_cannot_be_read_is_named_and_the_rest_still_listed()
     {
         Accounts("""{"id":"a1","@type":"User","name":"dan","emailAddress":"dan@acme.example"}""", """{"id":"g1","@type":"Group","name":"desk","emailAddress":"desk@acme.example"}""");
-        _host.Stub("Email/query", """[["error",{"type":"forbidden"},"c0"],["error",{"type":"forbidden"},"c1"],["error",{"type":"forbidden"},"c2"]]""");
+        _host.Stub("Email/query", """[["error",{"type":"forbidden"},"c0"],["error",{"type":"forbidden"},"c1"],["error",{"type":"forbidden"},"c2"],["error",{"type":"forbidden"},"c3"]]""");
 
         ReportedThreats list = (await Reports.ListAsync(MailboxScope.All, 10, Ct)).Value;
 
         list.Reports.ShouldBeEmpty();
         list.Unreadable.ShouldBe(["dan@acme.example", "desk@acme.example"]);
+    }
+
+    private const string Carol = """{"id":"c1","@type":"User","name":"carol","emailAddress":"carol@acme.example"}""";
+
+    private static readonly string NoHits = string.Join(',', Enumerable.Range(0, 6).Select(static i =>
+        i % 2 == 0 ? $$"""["Email/query",{"ids":[]},"c{{i}}"]""" : $$"""["Email/get",{"accountId":"x","state":"s","list":[],"notFound":[]},"c{{i}}"]"""));
+
+    [Fact]
+    public async Task Several_mailboxes_are_searched_in_one_request_and_folders_are_read_only_for_hits()
+    {
+        Accounts(Alice, Bob, Carol);
+        _host.Stub("Email/query", "[" + NoHits + "]");
+
+        ReportedThreats list = (await Reports.ListAsync(MailboxScope.All, 10, Ct)).Value;
+
+        list.Reports.ShouldBeEmpty();
+        list.Unreadable.ShouldBeEmpty();
+        _host.Bodies().Count(b => b["methodCalls"]![0]![0]!.GetValue<string>() == "Email/query").ShouldBe(1);
+        _host.Calls("Email/query").Select(static c => c[1]!["accountId"]!.GetValue<string>()).ShouldBe(["a1", "b1", "c1"]);
+        _host.Calls("Mailbox/get").ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task A_lower_call_limit_spreads_the_mailboxes_over_more_requests()
+    {
+        _host.Server.Given(Request.Create().WithPath("/jmap/session").UsingGet()).AtPriority(-10)
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json").WithBody(JmapTestHost.Session(maxCallsInRequest: 2)));
+        Accounts(Alice, Bob, Carol);
+        _host.Stub("Email/query", "[" + NoHits + "]");
+
+        await Reports.ListAsync(MailboxScope.All, 10, Ct);
+
+        _host.Bodies().Count(b => b["methodCalls"]![0]![0]!.GetValue<string>() == "Email/query").ShouldBe(3);
     }
 
     [Fact]
@@ -173,9 +208,9 @@ public sealed class StalwartReportedThreatsTests : IAsyncDisposable
                {"id":"e2","from":[{"email":"X@paypa1.example"}],"subject":"Pay now","messageId":["m2"],"mailboxIds":{"f":true}},
                {"id":"e3","from":[{"email":"x@paypa1.example"}],"subject":"Pay now!","messageId":["m3"],"mailboxIds":{"i":true}},
                {"id":"e4","from":[{"email":"x@paypa1.example"}],"subject":"Pay now","messageId":["m4"],"mailboxIds":{"j":true}},
-               {"id":"e5","from":[{"email":"x@paypa1.example"}],"subject":"Pay now","messageId":["m5"],"mailboxIds":{"s":true}}],"notFound":[]},"c1"],
-             {{{Folders}}}]
+               {"id":"e5","from":[{"email":"x@paypa1.example"}],"subject":"Pay now","messageId":["m5"],"mailboxIds":{"s":true}}],"notFound":[]},"c1"]]
             """);
+        FoldersStub();
         var match = new CampaignMatch { InternetMessageId = "m1@paypa1.example", FromAddress = "x@paypa1.example", Subject = "Pay now", Around = DateTimeOffset.UtcNow };
 
         CampaignCopies copies = (await Reports.FindAsync(match, MailboxScope.All, Ct)).Value;

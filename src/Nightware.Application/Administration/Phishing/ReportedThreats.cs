@@ -206,3 +206,12 @@ public interface IBlockedSenders
 
     Task<Result> UnblockAsync(string domain, CancellationToken cancellationToken);
 }
+
+/// <summary>The console's phishing settings (<c>Phishing</c> section).</summary>
+public sealed class PhishingOptions
+{
+    public const string SectionName = "Phishing";
+
+    /// <summary>How often the console reads every mailbox's reports in the background; zero turns it off (pages read when they need to).</summary>
+    public TimeSpan RefreshInterval { get; set; } = TimeSpan.FromMinutes(5);
+}

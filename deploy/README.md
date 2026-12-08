@@ -669,7 +669,9 @@ replaces Talk's default public STUN server with ours.
   and edit Stalwart's `spam-block` list, so the console's Stalwart account must
   be an administrator (`ADMIN_GLOBAL_ADMINS_ADMINISTER_SERVERS=true`, the
   default). A blocked domain is refused at `MAIL FROM` for unauthenticated
-  senders, by envelope domain; mail already delivered stays where it is.
+  senders, by envelope domain; mail already delivered stays where it is. The
+  console reads every mailbox's reports in the background every 5 minutes
+  (`Phishing__RefreshInterval`, `00:00:00` turns it off).
 - **The transcription server must take webm and Ogg**, since Talk sends the
   recording as stored and `integration_openai` labels it `file.mp3`. OpenAI
   and Whisper servers do (speaches 0.8.3 transcribed the webm correctly).

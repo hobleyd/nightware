@@ -59,15 +59,16 @@ public sealed class PhishingPageTests : IAsyncDisposable
     [Fact]
     public async Task Entity_admins_see_their_reports_but_not_the_block_list()
     {
-        Lists(Phish);
+        Lists(Phish, Phish with { Mailbox = "bob@other.example", Subject = "Elsewhere" });
 
         string html = await _host.ClientAs(ConsoleHost.EntityAdmin).GetStringAsync("/phishing", Ct);
 
         html.ShouldContain("Account limited");
+        html.ShouldNotContain("Elsewhere");
         html.ShouldContain("You see the mailboxes on your entities");
         html.ShouldNotContain("Blocked senders");
         html.ShouldNotContain("Block bulk.example");
-        await _host.ReportedThreats.Received(1).ListAsync(Arg.Is<MailboxScope>(s => !s.IsAll), Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await _host.ReportedThreats.Received(1).ListAsync(Arg.Is<MailboxScope>(s => s.IsAll), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

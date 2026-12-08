@@ -232,8 +232,10 @@ answer's `status` is `succeeded`, not Microsoft's `pending`.
   (`Nightware.Audit.ThreatReports`), not on the page.
 - **A report's own mark is not visible to Graph clients.** NightMail's warning
   follows the spam filter's verdict header, not the user's report.
-- **The phishing list reads every mailbox in scope** (8 at a time, kept for 2
-  minutes). Fine for a small deployment; a large one would want an index.
+- **The phishing list still walks every mailbox**, though in the background
+  (every 5 minutes) and 8 mailboxes to a request, 64 at once. That is one
+  request per 8 mailboxes per refresh: 625 for 5,000 mailboxes. Far beyond that,
+  an index of reports would be the next step.
 - **Copies are found by sender within a week of the report**, then compared by
   Message-ID or exact subject: Stalwart 1.1.0 does not match Message-ID in a
   header search.

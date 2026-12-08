@@ -21,13 +21,15 @@ public sealed class ListReportedThreatsTests
 
     private static CancellationToken Ct => AdminTestBed.Ct;
 
-    private ListReportedThreats List => new(_bed.Actor, new PhishingScope(_bed.Actor, _bed.Entities), _reports, _cache, _bed.Time, _bed.Audit);
+    private ReadReportedThreats Read => new(_reports, _bed.Entities, _cache, _bed.Time);
+
+    private ListReportedThreats List => new(_bed.Actor, new PhishingScope(_bed.Actor, _bed.Entities), Read, _cache, _bed.Audit);
 
     internal static ReportedThreat Report(string mailbox, string? from, int hour = 0) =>
         new(mailbox, "e1", ReportedThreat.Phishing, null, from, "Pay now", Monday.AddHours(hour), "Junk Email");
 
     [Fact]
-    public async Task Global_admins_read_every_mailbox_once_in_two_minutes_and_each_look_is_audited()
+    public async Task The_shared_list_is_read_once_while_fresh_and_each_look_is_audited()
     {
         _bed.ActAsGlobal();
 
@@ -35,24 +37,59 @@ public sealed class ListReportedThreatsTests
         await List.ExecuteAsync(false, Ct);
 
         first.ReadAt.ShouldBe(_bed.Time.GetUtcNow());
-        await _reports.Received(1).ListAsync(Arg.Is<MailboxScope>(s => s.IsAll), ListReportedThreats.Limit, Arg.Any<CancellationToken>());
+        await _reports.Received(1).ListAsync(Arg.Is<MailboxScope>(s => s.IsAll), ReadReportedThreats.ReadLimit, Arg.Any<CancellationToken>());
         _bed.Audit.Events.Count(e => e.Action == "phishing.viewed").ShouldBe(2);
         _bed.Audit.Events[0].Details["scope"].ShouldBe("all");
 
         _bed.Time.Advance(ReportedThreatsCache.Lifetime);
         await List.ExecuteAsync(false, Ct);
-        await List.ExecuteAsync(true, Ct);
-        await _reports.Received(3).ListAsync(Arg.Any<MailboxScope>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await _reports.Received(2).ListAsync(Arg.Any<MailboxScope>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]
-    public async Task Entity_admins_read_only_their_entities_mailboxes()
+    public async Task Reading_again_reuses_a_read_from_the_last_thirty_seconds()
     {
-        _bed.ActAsEntityAdmin();
-
+        _bed.ActAsGlobal();
         await List.ExecuteAsync(false, Ct);
 
-        await _reports.Received(1).ListAsync(Arg.Is<MailboxScope>(s => !s.IsAll && s.Domains!.SetEquals(new[] { "acme.example" })), Arg.Any<int>(), Arg.Any<CancellationToken>());
+        await List.ExecuteAsync(true, Ct);
+        await _reports.Received(1).ListAsync(Arg.Any<MailboxScope>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+
+        _bed.Time.Advance(ReportedThreatsCache.MinimumGap);
+        await List.ExecuteAsync(true, Ct);
+        await _reports.Received(2).ListAsync(Arg.Any<MailboxScope>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Entity_admins_see_only_their_entities_mailboxes_of_the_shared_list()
+    {
+        _reports.ListAsync(default!, default, Ct).ReturnsForAnyArgs(new ReportedThreats(
+            [Report("alice@acme.example", "x@b.example"), Report("bob@other.example", "x@b.example")], ["dan@acme.example", "erin@other.example"], false));
+        _bed.ActAsEntityAdmin();
+
+        ReportedThreats mine = (await List.ExecuteAsync(false, Ct)).Value;
+
+        mine.Reports.ShouldHaveSingleItem().Mailbox.ShouldBe("alice@acme.example");
+        mine.Unreadable.ShouldBe(["dan@acme.example"]);
+        _bed.Audit.Single("phishing.viewed").Details["scope"].ShouldBe("acme.example");
+    }
+
+    [Fact]
+    public async Task Two_reads_at_once_walk_the_mailboxes_once()
+    {
+        var gate = new TaskCompletionSource();
+        _reports.ListAsync(default!, default, Ct).ReturnsForAnyArgs(async _ =>
+        {
+            await gate.Task;
+            return Result<ReportedThreats>.Success(ReportedThreats.Empty);
+        });
+
+        Task<Result<ReportedThreats>> one = Read.RefreshAsync(ReportedThreatsCache.Lifetime, Ct);
+        Task<Result<ReportedThreats>> two = Read.RefreshAsync(ReportedThreatsCache.Lifetime, Ct);
+        gate.SetResult();
+        await Task.WhenAll(one, two);
+
+        await _reports.Received(1).ListAsync(Arg.Any<MailboxScope>(), Arg.Any<int>(), Arg.Any<CancellationToken>());
     }
 
     [Fact]

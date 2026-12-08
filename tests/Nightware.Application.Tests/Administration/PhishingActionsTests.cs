@@ -60,13 +60,13 @@ public sealed class PhishingActionsTests
         _reports.FindAsync(match, Arg.Any<MailboxScope>(), Arg.Any<CancellationToken>())
             .Returns(new CampaignCopies([Copy("alice@acme.example", true), Copy("bob@acme.example", false)], []));
         _reports.MoveToJunkAsync(default!, Ct).ReturnsForAnyArgs(new CampaignRemoval(1, []));
-        _cache.Put(MailboxScope.All, ReportedThreats.Empty with { ReadAt = _bed.Time.GetUtcNow() });
+        _cache.Put(ReportedThreats.Empty with { ReadAt = _bed.Time.GetUtcNow() });
 
         CampaignRemoval removal = (await Remove.ExecuteAsync(match, Ct)).Value;
 
         removal.Moved.ShouldBe(1);
         await _reports.Received(1).MoveToJunkAsync(Arg.Is<IReadOnlyList<CampaignCopy>>(c => c.Single().Mailbox == "alice@acme.example"), Arg.Any<CancellationToken>());
-        _cache.Get(MailboxScope.All).ShouldBeNull();
+        _cache.Get(ReportedThreatsCache.Lifetime).ShouldBeNull();
         AuditEvent audit = _bed.Audit.Single("phishing.removed");
         audit.Succeeded.ShouldBeTrue();
         audit.Details["moved"].ShouldBe("1");

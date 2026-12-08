@@ -215,8 +215,17 @@ move alone.
   original downloads as an `message/rfc822` attachment.
 - *Scope:* global admins see and act on every mailbox; entity admins on those of
   their entities' domains (list, details, removal); blocks are global only.
-- *Cost:* the list reads every mailbox in scope (8 at a time, 100 reports each,
-  500 in all) and is kept in memory per scope for 2 minutes; 50 per page.
+- *Cost:* the list is read from every mailbox once and shared by all admins,
+  each seeing it cut to their scope. A read batches mailboxes: JMAP lets each
+  call name its own account, so one request searches `maxCallsInRequest / 2`
+  mailboxes (8 on Stalwart 1.1.0, whose limit is 16 calls), 8 requests at a
+  time, and only mailboxes with hits are asked for their folder names. The
+  console reads it in the background at start and every
+  `Phishing__RefreshInterval` (5 minutes; zero turns it off), so a page shows it
+  at once; a page reads it itself only when it is over 10 minutes old, and
+  "Read again" reuses a read from the last 30 seconds. One read runs at a time.
+  Up to 100 reports per mailbox and 5,000 in all are kept; a page lists 500, 50
+  at a time. The copy search for a removal is batched the same way.
 - *Warning in NightMail* (aba0a9e3): a message whose last `X-Nightware-AI`
   says `phishing` or `malware` opens with a warning above everything else. It
   rides on `internetMessageHeaders`, already in the contract and returned in

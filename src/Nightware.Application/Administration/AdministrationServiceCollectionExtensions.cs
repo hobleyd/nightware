@@ -112,6 +112,7 @@ public static class AdministrationServiceCollectionExtensions
         services.TryAddScoped<Ai.KeepJunkFiling>();
         services.TryAddScoped<Phishing.PhishingScope>();
         services.TryAddSingleton<Phishing.ReportedThreatsCache>();
+        services.TryAddScoped<Phishing.ReadReportedThreats>();
         services.TryAddScoped<Phishing.ListReportedThreats>();
         services.TryAddScoped<Phishing.GetReportedMessage>();
         services.TryAddScoped<Phishing.RemoveCampaign>();

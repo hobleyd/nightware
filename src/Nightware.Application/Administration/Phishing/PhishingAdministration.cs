@@ -38,38 +38,91 @@ public sealed class PhishingScope(IAdminActor actor, IEntityRegistry entities)
 }
 
 /// <summary>
-/// The list as last read, per scope, for <see cref="Lifetime"/>: reading it walks every mailbox, so moving between
-/// pages or coming back to it does not. Memory only, never a record; an action that changes it clears it.
+/// The report list as last read from every mailbox, shared by every admin (each sees it cut to their scope). Reading it
+/// walks every mailbox, so it is kept in memory and refreshed in the background (<see cref="ReadReportedThreats"/>); a
+/// page reads it only when it is older than <see cref="Lifetime"/>. Memory only, never a record.
 /// </summary>
 public sealed class ReportedThreatsCache(TimeProvider time)
 {
-    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(2);
+    /// <summary>How old the list may be before a page reads it itself (the background refresh runs more often).</summary>
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(10);
 
-    private readonly ConcurrentDictionary<string, ReportedThreats> _held = new(StringComparer.Ordinal);
+    /// <summary>How soon after a read "Read again" reads again; sooner, it shows the read just made.</summary>
+    public static readonly TimeSpan MinimumGap = TimeSpan.FromSeconds(30);
 
-    public ReportedThreats? Get(MailboxScope scope)
+    private ReportedThreats? _held;
+
+    /// <summary>One read at a time: a second caller waits and takes the first one's result.</summary>
+    internal SemaphoreSlim Reading { get; } = new(1, 1);
+
+    public ReportedThreats? Get(TimeSpan maxAge)
     {
-        ArgumentNullException.ThrowIfNull(scope);
-        return _held.TryGetValue(scope.Key, out ReportedThreats? held) && held.ReadAt is { } at && time.GetUtcNow() - at < Lifetime ? held : null;
+        ReportedThreats? held = Volatile.Read(ref _held);
+        return held?.ReadAt is { } at && time.GetUtcNow() - at < maxAge ? held : null;
     }
 
-    public void Put(MailboxScope scope, ReportedThreats reports)
-    {
-        ArgumentNullException.ThrowIfNull(scope);
-        _held[scope.Key] = reports;
-    }
+    public void Put(ReportedThreats reports) => Volatile.Write(ref _held, reports);
 
-    public void Clear() => _held.Clear();
+    public void Clear() => Volatile.Write(ref _held, null);
 }
 
 /// <summary>
-/// The console's phishing report list (ADR 0010 D6): global admins see every mailbox's, entity admins their entities'.
-/// Mail sent as one of the deployment's own domains that failed DMARC is flagged. Each look is audited: the list shows
-/// subjects from other people's mailboxes.
+/// Reads the reports from every mailbox (as the console, not as an admin) and keeps them in
+/// <see cref="ReportedThreatsCache"/>, flagging mail sent as one of the deployment's own domains. Run by the console's
+/// background refresh and by a page that finds the list too old.
 /// </summary>
-public sealed class ListReportedThreats(IAdminActor actor, PhishingScope scopes, IReportedThreats reports, ReportedThreatsCache cache, TimeProvider time, IAuditLog audit)
+public sealed class ReadReportedThreats(IReportedThreats reports, IEntityRegistry entities, ReportedThreatsCache cache, TimeProvider time)
 {
-    /// <summary>How many reports are read at most.</summary>
+    /// <summary>How many reports are kept from all mailboxes together.</summary>
+    public const int ReadLimit = 5000;
+
+    /// <summary>The list, read now unless another read finished within <paramref name="reuseWithin"/>.</summary>
+    public async Task<Result<ReportedThreats>> RefreshAsync(TimeSpan reuseWithin, CancellationToken cancellationToken)
+    {
+        await cache.Reading.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (cache.Get(reuseWithin) is { } recent)
+            {
+                return recent;
+            }
+
+            Result<IReadOnlyList<Entity>> all = await entities.ListAsync(cancellationToken).ConfigureAwait(false);
+            if (!all.IsSuccess)
+            {
+                return all.Error;
+            }
+
+            var own = all.Value.SelectMany(static e => e.Domains).Select(static d => d.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            Result<ReportedThreats> read = await reports.ListAsync(MailboxScope.All, ReadLimit, cancellationToken).ConfigureAwait(false);
+            if (!read.IsSuccess)
+            {
+                return read.Error;
+            }
+
+            ReportedThreats list = read.Value with
+            {
+                Reports = [.. read.Value.Reports.Select(r => r with { ImpersonatesOwnDomain = ListReportedThreats.Impersonates(r, own) })],
+                ReadAt = time.GetUtcNow(),
+            };
+            cache.Put(list);
+            return list;
+        }
+        finally
+        {
+            cache.Reading.Release();
+        }
+    }
+}
+
+/// <summary>
+/// The console's phishing report list (ADR 0010 D6): the shared list cut to the actor's mailboxes (every one for a
+/// global admin, their entities' for an entity admin). It is read here only when the background refresh has not kept it
+/// fresh, or when asked to read again. Each look is audited: the list shows subjects from other people's mailboxes.
+/// </summary>
+public sealed class ListReportedThreats(IAdminActor actor, PhishingScope scopes, ReadReportedThreats read, ReportedThreatsCache cache, IAuditLog audit)
+{
+    /// <summary>How many reports the page lists at most.</summary>
     public const int Limit = 500;
 
     public async Task<Result<ReportedThreats>> ExecuteAsync(bool refresh, CancellationToken cancellationToken)
@@ -80,24 +133,26 @@ public sealed class ListReportedThreats(IAdminActor actor, PhishingScope scopes,
             return resolved.Error;
         }
 
-        (MailboxScope scope, IReadOnlySet<string> own) = resolved.Value;
-        ReportedThreats? list = refresh ? null : cache.Get(scope);
-        if (list is null)
+        MailboxScope scope = resolved.Value.Scope;
+        ReportedThreats? all = cache.Get(refresh ? ReportedThreatsCache.MinimumGap : ReportedThreatsCache.Lifetime);
+        if (all is null)
         {
-            Result<ReportedThreats> read = await reports.ListAsync(scope, Limit, cancellationToken).ConfigureAwait(false);
-            if (!read.IsSuccess)
+            Result<ReportedThreats> fresh = await read.RefreshAsync(refresh ? ReportedThreatsCache.MinimumGap : ReportedThreatsCache.Lifetime, cancellationToken).ConfigureAwait(false);
+            if (!fresh.IsSuccess)
             {
-                return read.Error;
+                return fresh.Error;
             }
 
-            list = read.Value with
-            {
-                Reports = [.. read.Value.Reports.Select(r => r with { ImpersonatesOwnDomain = Impersonates(r, own) })],
-                ReadAt = time.GetUtcNow(),
-            };
-            cache.Put(scope, list);
+            all = fresh.Value;
         }
 
+        var mine = all.Reports.Where(r => scope.Covers(r.Mailbox)).ToList();
+        ReportedThreats list = all with
+        {
+            Reports = [.. mine.Take(Limit)],
+            Unreadable = [.. all.Unreadable.Where(scope.Covers)],
+            Truncated = all.Truncated || mine.Count > Limit,
+        };
         audit.Record(new AuditEvent("phishing.viewed", actor.Current.UserId, true)
         {
             Details = new Dictionary<string, string?> { ["scope"] = scope.IsAll ? "all" : scope.Key, ["reports"] = list.Reports.Count.ToString(System.Globalization.CultureInfo.InvariantCulture) },

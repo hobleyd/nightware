@@ -19,8 +19,7 @@ namespace Nightware.Adapters.Jmap.Administration;
 
 /// <summary>
 /// <see cref="IReportedThreats"/> with the console's credential (ADR 0010 D6). The list is the messages carrying a
-/// <see cref="ReportMarks"/> keyword in each mailbox (one request per mailbox: the query, the messages with their
-/// headers, the folder names), a few mailboxes at a time. From the headers Stalwart wrote on delivery come the envelope
+/// <see cref="ReportMarks"/> keyword in each mailbox, searched several mailboxes to a request (see <see cref="SearchAsync"/>). From the headers Stalwart wrote on delivery come the envelope
 /// sender (<c>Return-Path</c>) and DMARC (the topmost <c>Authentication-Results</c>, which Stalwart prepends); the spam
 /// hook's verdict is the last <c>X-Nightware-AI</c>, which Stalwart appends after the message's own, and which the hook
 /// makes the only one by deleting any the sender wrote.
@@ -54,58 +53,114 @@ internal sealed partial class StalwartReportedThreats(IStalwartManagementClient 
             return visited.Error;
         }
 
-        var reports = new List<ReportedThreat>();
-        var unreadable = new List<string>();
-        bool truncated = false;
-        await EachAsync(visited.Value, async (account, address, ct) =>
-        {
-            Result<(IReadOnlyList<ReportedThreat> Reports, bool More)> read = await ReadAsync(account, address, ct).ConfigureAwait(false);
-            lock (reports)
-            {
-                if (read.IsSuccess)
-                {
-                    reports.AddRange(read.Value.Reports);
-                    truncated |= read.Value.More;
-                }
-                else
-                {
-                    LogUnreadable(logger, address, read.Error.Kind);
-                    unreadable.Add(address);
-                }
-            }
-        }, cancellationToken).ConfigureAwait(false);
+        EmailFilter marked = EmailFilter.Or(new EmailFilter { HasKeyword = ReportMarks.Phishing }, new EmailFilter { HasKeyword = ReportMarks.Malware });
+        (List<MailboxHits> hits, List<string> unreadable) = await SearchAsync(visited.Value, marked, PerMailbox + 1, ListProperties, cancellationToken).ConfigureAwait(false);
 
-        var newest = reports
+        bool truncated = hits.Any(static h => h.Emails.Count > PerMailbox);
+        var newest = hits
+            .SelectMany(h => h.Emails.Take(PerMailbox).Select(e => Report(h.Address, e, FolderNames(h.Folders))))
             .OrderByDescending(static r => r.ReceivedAt ?? DateTimeOffset.MinValue)
             .ThenBy(static r => r.Mailbox, StringComparer.OrdinalIgnoreCase)
             .ToList();
         truncated |= newest.Count > limit;
-        unreadable.Sort(StringComparer.OrdinalIgnoreCase);
         return new ReportedThreats([.. newest.Take(limit)], unreadable, truncated);
     }
 
-    /// <summary>One mailbox's reported messages, newest first, and whether it has more than <see cref="PerMailbox"/>.</summary>
-    internal async Task<Result<(IReadOnlyList<ReportedThreat> Reports, bool More)>> ReadAsync(JmapAccount account, string address, CancellationToken cancellationToken)
+    /// <summary>One mailbox's matching messages, newest first, with its folders (read only for mailboxes that matched).</summary>
+    internal sealed record MailboxHits(string Address, IReadOnlyList<Email> Emails, IReadOnlyList<Mailbox> Folders);
+
+    /// <summary>
+    /// Runs one Email/query (+ Email/get) in every mailbox, several mailboxes to an HTTP request: JMAP lets each call name
+    /// its own account, so a request carries <c>maxCallsInRequest / 2</c> mailboxes (8 on Stalwart 1.1.0), and
+    /// <see cref="Parallel"/> requests run at once. Only the mailboxes that matched are then asked for their folders, in
+    /// one more request per batch. A mailbox whose calls fail is reported unreadable; the rest go on.
+    /// </summary>
+    private async Task<(List<MailboxHits> Hits, List<string> Unreadable)> SearchAsync(
+        (JmapSession Session, List<StalwartAccount> Accounts) visited, EmailFilter filter, int limit, IReadOnlyList<string> properties, CancellationToken cancellationToken)
     {
-        var request = new JmapRequestBuilder();
-        var query = request.Add(JmapMethods.EmailQuery, new EmailQueryRequest(account.AccountId)
+        int perRequest = Math.Max(1, visited.Session.Limits.MaxCallsInRequest / 2);
+        var hits = new List<MailboxHits>();
+        var unreadable = new List<string>();
+        await System.Threading.Tasks.Parallel.ForEachAsync(
+            visited.Accounts.Chunk(perRequest),
+            new ParallelOptions { MaxDegreeOfParallelism = Parallel, CancellationToken = cancellationToken },
+            async (batch, ct) =>
+            {
+                (List<MailboxHits> found, List<string> failed) = await SearchBatchAsync(batch, filter, limit, properties, ct).ConfigureAwait(false);
+                lock (hits)
+                {
+                    hits.AddRange(found);
+                    unreadable.AddRange(failed);
+                }
+            }).ConfigureAwait(false);
+
+        foreach (string address in unreadable)
         {
-            Filter = EmailFilter.Or(new EmailFilter { HasKeyword = ReportMarks.Phishing }, new EmailFilter { HasKeyword = ReportMarks.Malware }),
-            Sort = [new Comparator("receivedAt", IsAscending: false)],
-            Limit = PerMailbox + 1,
-        });
-        var get = request.Add(JmapMethods.EmailGet, new EmailGetRequest(account.AccountId) { Properties = ListProperties }, query.Ref("ids", JmapPaths.Ids));
-        var folders = request.Add(JmapMethods.MailboxGet, new GetRequest(account.AccountId) { Properties = ["id", "name", "role"] });
-        Result<JmapResponse> response = await management.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var read = response.Bind(r => r.Get(get).Bind(g => r.Get(folders).Map(f => (Emails: g.List, Folders: f.List))));
-        if (!read.IsSuccess)
-        {
-            return read.Error;
+            LogUnreadable(logger, address);
         }
 
-        var names = FolderNames(read.Value.Folders);
-        var reports = read.Value.Emails.Take(PerMailbox).Select(e => Report(address, e, names)).ToList();
-        return (reports, read.Value.Emails.Count > PerMailbox);
+        unreadable.Sort(StringComparer.OrdinalIgnoreCase);
+        return (hits, unreadable);
+    }
+
+    private async Task<(List<MailboxHits> Found, List<string> Failed)> SearchBatchAsync(
+        StalwartAccount[] batch, EmailFilter filter, int limit, IReadOnlyList<string> properties, CancellationToken cancellationToken)
+    {
+        var request = new JmapRequestBuilder();
+        var calls = batch.Select(account =>
+        {
+            var query = request.Add(JmapMethods.EmailQuery, new EmailQueryRequest(account.Id)
+            {
+                Filter = filter,
+                Sort = [new Comparator("receivedAt", IsAscending: false)],
+                Limit = limit,
+            });
+            return (Account: account, Get: request.Add(JmapMethods.EmailGet, new EmailGetRequest(account.Id) { Properties = properties }, query.Ref("ids", JmapPaths.Ids)));
+        }).ToList();
+        Result<JmapResponse> response = await management.SendAsync(request, cancellationToken).ConfigureAwait(false);
+        if (!response.IsSuccess)
+        {
+            return ([], [.. batch.Select(static a => a.EmailAddress!)]);
+        }
+
+        var failed = new List<string>();
+        var matched = new List<(StalwartAccount Account, IReadOnlyList<Email> Emails)>();
+        foreach ((StalwartAccount account, var get) in calls)
+        {
+            var emails = response.Value.Get(get);
+            if (!emails.IsSuccess)
+            {
+                failed.Add(account.EmailAddress!);
+            }
+            else if (emails.Value.List.Count > 0)
+            {
+                matched.Add((account, emails.Value.List));
+            }
+        }
+
+        if (matched.Count == 0)
+        {
+            return ([], failed);
+        }
+
+        var folderRequest = new JmapRequestBuilder();
+        var folderCalls = matched.Select(m => (m.Account, m.Emails, Get: folderRequest.Add(JmapMethods.MailboxGet, new GetRequest(m.Account.Id) { Properties = ["id", "name", "role"] }))).ToList();
+        Result<JmapResponse> folderResponse = await management.SendAsync(folderRequest, cancellationToken).ConfigureAwait(false);
+        var found = new List<MailboxHits>();
+        foreach ((StalwartAccount account, IReadOnlyList<Email> emails, var get) in folderCalls)
+        {
+            var folders = folderResponse.Bind(r => r.Get(get));
+            if (folders.IsSuccess)
+            {
+                found.Add(new MailboxHits(account.EmailAddress!, emails, folders.Value.List));
+            }
+            else
+            {
+                failed.Add(account.EmailAddress!);
+            }
+        }
+
+        return (found, failed);
     }
 
     public async Task<Result<ReportedMessage>> GetAsync(string mailbox, string id, CancellationToken cancellationToken)
@@ -170,30 +225,28 @@ internal sealed partial class StalwartReportedThreats(IStalwartManagementClient 
             return visited.Error;
         }
 
-        EmailFilter filter = Filter(match, DateTimeOffset.UtcNow);
-        var copies = new List<CampaignCopy>();
-        var unreadable = new List<string>();
-        await EachAsync(visited.Value, async (account, address, ct) =>
-        {
-            Result<IReadOnlyList<CampaignCopy>> found = await CopiesAsync(account, address, match, filter, ct).ConfigureAwait(false);
-            lock (copies)
-            {
-                if (found.IsSuccess)
-                {
-                    copies.AddRange(found.Value);
-                }
-                else
-                {
-                    LogUnreadable(logger, address, found.Error.Kind);
-                    unreadable.Add(address);
-                }
-            }
-        }, cancellationToken).ConfigureAwait(false);
-
-        unreadable.Sort(StringComparer.OrdinalIgnoreCase);
+        (List<MailboxHits> hits, List<string> unreadable) =
+            await SearchAsync(visited.Value, Filter(match, DateTimeOffset.UtcNow), CopiesPerMailbox, CopyProperties, cancellationToken).ConfigureAwait(false);
         return new CampaignCopies(
-            [.. copies.OrderBy(static c => c.Mailbox, StringComparer.OrdinalIgnoreCase).ThenByDescending(static c => c.ReceivedAt)],
+            [.. hits.SelectMany(h => Copies(h, match))
+                .OrderBy(static c => c.Mailbox, StringComparer.OrdinalIgnoreCase).ThenByDescending(static c => c.ReceivedAt)],
             unreadable);
+    }
+
+    /// <summary>The real copies among a mailbox's hits, each with whether it may be moved (not from Junk, Deleted Items, Sent or Drafts).</summary>
+    private static IEnumerable<CampaignCopy> Copies(MailboxHits hits, CampaignMatch match)
+    {
+        var names = FolderNames(hits.Folders);
+        var stay = hits.Folders.Where(static m => m.Role is MailboxRoles.Junk or MailboxRoles.Trash or MailboxRoles.Sent or MailboxRoles.Drafts)
+            .Select(static m => m.Id).OfType<string>().ToHashSet(StringComparer.Ordinal);
+        return hits.Emails.Where(e => e.Id is not null && IsCopy(match, e)).Select(e =>
+        {
+            string[] inFolders = [.. (e.MailboxIds ?? new Dictionary<string, bool>()).Where(static m => m.Value).Select(static m => m.Key)];
+            return new CampaignCopy(
+                hits.Address, e.Id!, e.From is { Count: > 0 } f ? f[0].Email : null, e.Subject, e.ReceivedAt,
+                inFolders.Select(m => names.TryGetValue(m, out string? n) ? n : null).FirstOrDefault(static n => n is not null),
+                Movable: inFolders.Length > 0 && !inFolders.Any(stay.Contains));
+        });
     }
 
     public async Task<Result<CampaignRemoval>> MoveToJunkAsync(IReadOnlyList<CampaignCopy> copies, CancellationToken cancellationToken)
@@ -272,37 +325,6 @@ internal sealed partial class StalwartReportedThreats(IStalwartManagementClient 
         return match.Subject is not null
             && string.Equals(from, match.FromAddress, StringComparison.OrdinalIgnoreCase)
             && string.Equals(email.Subject?.Trim(), match.Subject.Trim(), StringComparison.Ordinal);
-    }
-
-    private async Task<Result<IReadOnlyList<CampaignCopy>>> CopiesAsync(JmapAccount account, string address, CampaignMatch match, EmailFilter filter, CancellationToken cancellationToken)
-    {
-        var request = new JmapRequestBuilder();
-        var query = request.Add(JmapMethods.EmailQuery, new EmailQueryRequest(account.AccountId)
-        {
-            Filter = filter,
-            Sort = [new Comparator("receivedAt", IsAscending: false)],
-            Limit = CopiesPerMailbox,
-        });
-        var get = request.Add(JmapMethods.EmailGet, new EmailGetRequest(account.AccountId) { Properties = CopyProperties }, query.Ref("ids", JmapPaths.Ids));
-        var folders = request.Add(JmapMethods.MailboxGet, new GetRequest(account.AccountId) { Properties = ["id", "name", "role"] });
-        Result<JmapResponse> response = await management.SendAsync(request, cancellationToken).ConfigureAwait(false);
-        var read = response.Bind(r => r.Get(get).Bind(g => r.Get(folders).Map(f => (Emails: g.List, Folders: f.List))));
-        if (!read.IsSuccess)
-        {
-            return read.Error;
-        }
-
-        var names = FolderNames(read.Value.Folders);
-        var stay = read.Value.Folders.Where(static m => m.Role is MailboxRoles.Junk or MailboxRoles.Trash or MailboxRoles.Sent or MailboxRoles.Drafts)
-            .Select(static m => m.Id).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        return read.Value.Emails.Where(e => e.Id is not null && IsCopy(match, e)).Select(e =>
-        {
-            string[] inFolders = [.. (e.MailboxIds ?? new Dictionary<string, bool>()).Where(static m => m.Value).Select(static m => m.Key)];
-            return new CampaignCopy(
-                address, e.Id!, e.From is { Count: > 0 } f ? f[0].Email : null, e.Subject, e.ReceivedAt,
-                inFolders.Select(m => names.TryGetValue(m, out string? n) ? n : null).FirstOrDefault(static n => n is not null),
-                Movable: inFolders.Length > 0 && !inFolders.Any(stay.Contains));
-        }).ToList();
     }
 
     private async Task<Result<int>> MoveAsync(JmapAccount account, List<CampaignCopy> copies, CancellationToken cancellationToken)
@@ -559,8 +581,8 @@ internal sealed partial class StalwartReportedThreats(IStalwartManagementClient 
     [GeneratedRegex(@"\n{3,}", RegexOptions.CultureInvariant, 1000)]
     private static partial Regex BlankLinesPattern();
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Phishing reports: {Address}'s mailbox could not be read ({Kind})")]
-    private static partial void LogUnreadable(ILogger logger, string address, ErrorKind kind);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Phishing reports: {Address}'s mailbox could not be read")]
+    private static partial void LogUnreadable(ILogger logger, string address);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Phishing reports: copies in {Address}'s mailbox could not be moved to Junk ({Kind})")]
     private static partial void LogMoveFailed(ILogger logger, string address, ErrorKind kind);
