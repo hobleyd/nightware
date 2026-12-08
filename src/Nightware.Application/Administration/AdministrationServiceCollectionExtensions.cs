@@ -108,6 +108,7 @@ public static class AdministrationServiceCollectionExtensions
 
         services.TryAddScoped<Ai.GetAiSettings>();
         services.TryAddScoped<Ai.ApplyAiSettings>();
+        services.TryAddScoped<Ai.ClassifyInboundMessage>();
         return services;
     }
 }

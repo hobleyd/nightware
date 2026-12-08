@@ -162,4 +162,22 @@ public sealed class SieveScriptWriterTests
         script.ShouldContain("if envelope :domain :is \"from\" [\"acme.example\"] {");
         script.ShouldNotContain("<p>out</p>");
     }
+
+    [Fact]
+    public void With_a_junk_folder_the_spam_hooks_junk_verdict_is_filed_first_and_stops()
+    {
+        var reply = new AutoReplySetting(AutoReplyStatus.AlwaysEnabled) { InternalReplyMessage = "Away", ExternalReplyMessage = "Away" };
+        var rule = Rule(1, new MessageRulePredicates { SubjectContains = ["x"] }, new MessageRuleActions { MarkAsRead = true });
+
+        string script = SieveScriptWriter.Write(new FilterState([rule], reply), "trash", "junk-id");
+
+        string junk = "if header :contains \"X-Nightware-AI\" \"junk=yes\" {\n  fileinto :mailboxid \"junk-id\" \"INBOX\";\n  stop;\n}\n";
+        script.ShouldContain(junk);
+        script.IndexOf(junk, StringComparison.Ordinal).ShouldBeLessThan(script.LastIndexOf("vacation", StringComparison.Ordinal));
+        FilterState.FromScript(script)!.Rules.ShouldHaveSingleItem();
+    }
+
+    [Fact]
+    public void Without_a_junk_folder_there_is_no_junk_test() =>
+        SieveScriptWriter.Write(FilterState.Empty, "trash").ShouldNotContain("X-Nightware-AI");
 }

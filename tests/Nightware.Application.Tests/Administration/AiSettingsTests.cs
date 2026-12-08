@@ -30,11 +30,14 @@ public sealed class AiSettingsTests
         _groupware.GetAsync(Ct).Returns(new GroupwareAiState(false));
         _groupware.ApplyAsync(default!, Ct).ReturnsForAnyArgs(Result.Success());
         _groupware.TurnOffAsync(Ct).Returns(Result.Success());
+        _filing.EnsureAllAsync(Ct).Returns(new JunkFilingReport(3, ["own@acme.example"], []));
     }
 
     private GetAiSettings Get => new(_bed.Actor, _mail, _groupware, _sealer);
 
-    private ApplyAiSettings Apply => new(_bed.Actor, _mail, _groupware, _sealer, _options, _bed.Audit);
+    private readonly IMailboxJunkFiling _filing = Substitute.For<IMailboxJunkFiling>();
+
+    private ApplyAiSettings Apply => new(_bed.Actor, _mail, _groupware, _sealer, _options, _filing, _bed.Audit);
 
     private static AiSettingsInput Input(AiProviderKind kind = AiProviderKind.Ollama, string? url = "http://host.docker.internal:11434", string? key = null) => new()
     {
@@ -75,6 +78,19 @@ public sealed class AiSettingsTests
             Arg.Is<GroupwareAiChange>(c => c.ServiceUrl == new Uri("http://host.docker.internal:11434/v1") && c.SummaryModel == "gemma4:26b" && c.ApiKey == "k1" && c.Transcription == Speaches && c.TranscriptionApiKey == string.Empty),
             Ct);
         _bed.Audit.Single("ai.settings").Details["mail"].ShouldBe("Hook");
+    }
+
+    [Fact]
+    public async Task The_hook_sets_every_mailbox_to_file_junk_and_the_native_stage_does_not()
+    {
+        AiApplyOutcome hook = (await Apply.ExecuteAsync(Input(), Ct)).Value;
+        hook.JunkFiling!.Value.Value.OwnFilter.ShouldBe(["own@acme.example"]);
+        await _filing.Received(1).EnsureAllAsync(Ct);
+
+        _filing.ClearReceivedCalls();
+        _mail.GetAsync(Ct).Returns(new MailAiState(true, MailAiMode.Off));
+        (await Apply.ExecuteAsync(Input(), Ct)).Value.JunkFiling.ShouldBeNull();
+        await _filing.DidNotReceive().EnsureAllAsync(Ct);
     }
 
     [Fact]

@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/Nightware.Adapters.Ai/Nightware.Adapters.Ai.csproj" />
     <Project Path="src/Nightware.Adapters.Cloudflare/Nightware.Adapters.Cloudflare.csproj" />
     <Project Path="src/Nightware.Adapters.Dav/Nightware.Adapters.Dav.csproj" />
     <Project Path="src/Nightware.Adapters.DnsHosts/Nightware.Adapters.DnsHosts.csproj" />
@@ -13,6 +14,7 @@
     <Project Path="src/Nightware.Hosting/Nightware.Hosting.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Nightware.Adapters.Ai.Tests/Nightware.Adapters.Ai.Tests.csproj" />
     <Project Path="tests/Nightware.Adapters.Cloudflare.Tests/Nightware.Adapters.Cloudflare.Tests.csproj" />
     <Project Path="tests/Nightware.Adapters.Dav.Tests/Nightware.Adapters.Dav.Tests.csproj" />
     <Project Path="tests/Nightware.Adapters.DnsHosts.Tests/Nightware.Adapters.DnsHosts.Tests.csproj" />

@@ -103,3 +103,17 @@ public sealed class AiOptions
     /// <summary>Networks (CIDR) whose unauthenticated mail skips the hook: the stack's own subnet.</summary>
     public IList<string> SkipNetworks { get; } = [];
 }
+
+/// <summary>
+/// Makes every mailbox run Nightware's Sieve script, whose first test files what the spam hook judged junk into Junk
+/// (ADR 0010 D5). A mailbox whose own filter is active is left alone and named, never switched off.
+/// </summary>
+public interface IMailboxJunkFiling
+{
+    Task<Result<JunkFilingReport>> EnsureAllAsync(CancellationToken cancellationToken);
+}
+
+/// <param name="Ensured">Mailboxes whose Nightware script now files junk.</param>
+/// <param name="OwnFilter">Addresses of mailboxes with another active filter, left alone.</param>
+/// <param name="Failed">Addresses whose script could not be written.</param>
+public sealed record JunkFilingReport(int Ensured, IReadOnlyList<string> OwnFilter, IReadOnlyList<string> Failed);

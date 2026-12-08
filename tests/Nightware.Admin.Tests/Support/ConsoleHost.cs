@@ -43,6 +43,7 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
         PublicDns.ResolveAsync(default!, default).ReturnsForAnyArgs(Error.NotFound("not in public DNS"));
         MailAi.GetAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.MailAiState(false, Nightware.Domain.Administration.MailAiMode.Off));
         GroupwareAi.GetAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.GroupwareAiState(false));
+        JunkFiling.EnsureAllAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.JunkFilingReport(0, [], []));
         Entities.GetAsync(Acme, Arg.Any<CancellationToken>()).Returns(AcmeEntity);
         Entities.GetAsync(Other, Arg.Any<CancellationToken>()).Returns(OtherEntity);
         Entities.ListAsync(Arg.Any<CancellationToken>()).Returns(Result<IReadOnlyList<Entity>>.Success([AcmeEntity, OtherEntity]));
@@ -191,6 +192,10 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
 
     public Nightware.Application.Administration.Ai.IGroupwareAi GroupwareAi { get; } = Substitute.For<Nightware.Application.Administration.Ai.IGroupwareAi>();
 
+    public Nightware.Application.Administration.Ai.IMailboxJunkFiling JunkFiling { get; } = Substitute.For<Nightware.Application.Administration.Ai.IMailboxJunkFiling>();
+
+    public Nightware.Application.Administration.Ai.IMessageClassifier Classifier { get; } = Substitute.For<Nightware.Application.Administration.Ai.IMessageClassifier>();
+
     /// <summary><c>Admin:PublicHost</c>; unset unless a test sets it before the first client.</summary>
     public string? PublicHost { get; set; }
 
@@ -299,7 +304,9 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
             services.AddSingleton(MtaSts);
             services.RemoveAll<Nightware.Application.Administration.Ai.IMailAi>();
             services.RemoveAll<Nightware.Application.Administration.Ai.IGroupwareAi>();
-            services.AddSingleton(MailAi).AddSingleton(GroupwareAi);
+            services.RemoveAll<Nightware.Application.Administration.Ai.IMailboxJunkFiling>();
+            services.RemoveAll<Nightware.Application.Administration.Ai.IMessageClassifier>();
+            services.AddSingleton(MailAi).AddSingleton(GroupwareAi).AddSingleton(JunkFiling).AddSingleton(Classifier);
             services.RemoveAll<IGrafanaStatus>();
             services.AddSingleton(Grafana);
             services.RemoveAll<IBackendStatus>();

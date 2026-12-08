@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
+using Nightware.Adapters.Ai;
 using Nightware.Adapters.Cloudflare.Administration;
 using Nightware.Adapters.DnsHosts.Administration;
 using Nightware.Adapters.Dav.Administration;
@@ -131,6 +132,7 @@ public static partial class AdminComposition
         app.UseAuthorization();
         app.MapHealthChecks(LivenessPath, new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions { Predicate = static _ => false }).AllowAnonymous();
         app.MapRazorPages();
+        app.MapSpamHook();
         return app;
     }
 
@@ -158,7 +160,8 @@ public static partial class AdminComposition
             .AddNextcloudAdministration(configuration)
             .AddSubscriptionAdministration(configuration)
             .AddCloudflareAdministration(configuration)
-            .AddDnsHostsAdministration(configuration);
+            .AddDnsHostsAdministration(configuration)
+            .AddAiClassifier();
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Admin console: multi-factor sign-in is OFF (Admin:AcceptedAcrValues / ADMIN_REQUIRED_ACR is empty). Only acceptable on a loopback development stack.")]
     private static partial void LogMfaOff(ILogger logger);

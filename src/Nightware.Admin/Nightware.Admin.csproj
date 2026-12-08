@@ -2,6 +2,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Nightware.Adapters.Cloudflare\Nightware.Adapters.Cloudflare.csproj" />
+    <ProjectReference Include="..\Nightware.Adapters.Ai\Nightware.Adapters.Ai.csproj" />
     <ProjectReference Include="..\Nightware.Adapters.DnsHosts\Nightware.Adapters.DnsHosts.csproj" />
     <ProjectReference Include="..\Nightware.Adapters.Jmap\Nightware.Adapters.Jmap.csproj" />
     <ProjectReference Include="..\Nightware.Adapters.Dav\Nightware.Adapters.Dav.csproj" />

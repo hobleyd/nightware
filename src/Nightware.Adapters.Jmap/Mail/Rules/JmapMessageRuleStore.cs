@@ -48,7 +48,7 @@ internal sealed class JmapMessageRuleStore(IJmapClient jmap, NightwareSieve siev
         {
             // Until now Stalwart's VacationResponse has decided what is replied (ours is absent, or was switched
             // off by enabling it elsewhere): carry that over, so taking the script back changes nothing.
-            var vacation = await VacationAsync(account.Value, cancellationToken).ConfigureAwait(false);
+            var vacation = await VacationAsync(jmap, account.Value, cancellationToken).ConfigureAwait(false);
             if (!vacation.IsSuccess)
             {
                 return vacation.Error;
@@ -61,7 +61,8 @@ internal sealed class JmapMessageRuleStore(IJmapClient jmap, NightwareSieve siev
         return await sieve.SaveAsync(account.Value, loaded.Value, state, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<Result<AutoReplySetting>> VacationAsync(JmapAccount account, CancellationToken cancellationToken)
+    /// <summary>The reply Stalwart's <c>VacationResponse</c> gives while Nightware's script is absent or inactive.</summary>
+    internal static async Task<Result<AutoReplySetting>> VacationAsync(IJmapClient jmap, JmapAccount account, CancellationToken cancellationToken)
     {
         if (!account.Session.HasAccountCapability(account.AccountId, JmapCapabilities.VacationResponse))
         {

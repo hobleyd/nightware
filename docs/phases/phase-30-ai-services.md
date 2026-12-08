@@ -1,6 +1,6 @@
 # Phase 30 — AI services
 
-> **Status (2026-12-08): in progress, local only.** Asked for: "an AI config
+> **Status (2026-12-08): done, local only.** Asked for: "an AI config
 > screen in the console which allows us to configure either a local LLM (Ollama
 > or laya-mlx) or Cloud AI services … fold into the configs for both Stalwart
 > and Nextcloud … then implement IThreatReporter". Decisions: ADR 0010.
@@ -23,10 +23,30 @@ the console's Nextcloud credential.
 | `/console/ai` page | `Admin/Pages/Ai` |
 | `configure.sh` installs integration_openai and leaves AI to the console unless `NEXTCLOUD_AI_*` is set; Caddy refuses `/console/internal/*`; `Ai__*` env | `deploy/` |
 | Threat submission (D6) | `Api/Features/Security`, `Application/Security`, `Adapters.Jmap/Security` |
-| Spam hook endpoint and classifier (D3, D4), Sieve junk rule (D5) | to do |
+| `IMessageClassifier`, `ClassifyInboundMessage`, `IMailboxJunkFiling` | `Application/Administration/Ai` |
+| `AiMessageClassifier` (Ollama, OpenAI-compatible, Anthropic, Gemini, Jev), `MessageFacts` (MimeKit) | `Adapters.Ai` (new) |
+| `SpamHookEndpoint` (`POST /internal/spam-hook`) | `Admin/Hosting` |
+| Junk test in `SieveScriptWriter`; `StalwartJunkFiling` sweep | `Adapters.Jmap/Mail/Rules`, `Adapters.Jmap/Administration` |
 
 ## Done
 | Gap | Version |
 |---|---|
 | Threat submission | 1.94.0 |
 | AI page: Stalwart native/hook settings, Nextcloud transcripts and summaries | 1.95.0 |
+| Spam hook, model clients, Sieve junk filing | 1.96.0 |
+
+## Verified on the dev stack (2026-12-08)
+- The hook as `StalwartMailAi` writes it is accepted; Stalwart calls it from a
+  client outside `DOCKER_SUBNET` with the header, and the console answers
+  `accept` (fail open) when the header does not unseal.
+- The Sieve junk test compiles and files `junk=yes` into Junk; `junk=no` stays.
+- Ollama `/api/chat` with the schema answers `phishing`, 0.99 for the probe
+  sample (gemma4:26b; 7 s of a cold 8.7 s was loading the model, so requests
+  send `keep_alive`).
+- laya-mlx's bridge answers the Jev `choice` with probabilities (`criteria`,
+  not `options`, names the choices).
+
+Not verified live: Stalwart's native AI stage (needs an Enterprise licence),
+the Anthropic, OpenAI and Gemini wires (no keys here; built to their documented
+shapes), and a full click-through of the page (alice's OTP secret is not
+captured on this stack).

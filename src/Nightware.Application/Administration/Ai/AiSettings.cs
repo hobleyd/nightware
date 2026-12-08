@@ -128,6 +128,9 @@ public sealed record AiApplyOutcome(Result Mail, Result Groupware, MailAiMode Ma
 {
     /// <summary>The native stage's answer to a sample message, when it was checked.</summary>
     public MailAiProbe? Probe { get; init; }
+
+    /// <summary>Which mailboxes file the hook's junk verdicts into Junk (hook mode), or why that could not be done.</summary>
+    public Result<JunkFilingReport>? JunkFiling { get; init; }
 }
 
 /// <summary>
@@ -141,6 +144,7 @@ public sealed class ApplyAiSettings(
     IGroupwareAi groupware,
     ISecretSealer sealer,
     AiOptions options,
+    IMailboxJunkFiling junkFiling,
     IAuditLog audit)
 {
     public async Task<Result<AiApplyOutcome>> ExecuteAsync(AiSettingsInput input, CancellationToken cancellationToken)
@@ -164,6 +168,9 @@ public sealed class ApplyAiSettings(
 
         (Result mailResult, MailAiMode mode, MailAiProbe? probe) = await ApplyMailAsync(input, v, mailState, cancellationToken).ConfigureAwait(false);
         Result groupwareResult = await ApplyGroupwareAsync(input, v, groupwareState, cancellationToken).ConfigureAwait(false);
+        Result<JunkFilingReport>? filing = mode == MailAiMode.Hook && mailResult.IsSuccess
+            ? await junkFiling.EnsureAllAsync(cancellationToken).ConfigureAwait(false)
+            : (Result<JunkFilingReport>?)null;
 
         audit.Record(new AuditEvent("ai.settings", actor.Current.UserId, mailResult.IsSuccess && groupwareResult.IsSuccess)
         {
@@ -177,7 +184,7 @@ public sealed class ApplyAiSettings(
                 ["summaries"] = (v.Transcription is not null && input.SummariesOn).ToString(),
             },
         });
-        return new AiApplyOutcome(mailResult, groupwareResult, mode) { Probe = probe };
+        return new AiApplyOutcome(mailResult, groupwareResult, mode) { Probe = probe, JunkFiling = filing };
     }
 
     private async Task<(Result Result, MailAiMode Mode, MailAiProbe? Probe)> ApplyMailAsync(

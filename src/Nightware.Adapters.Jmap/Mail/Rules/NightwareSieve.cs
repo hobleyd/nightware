@@ -102,7 +102,8 @@ internal sealed class NightwareSieve(IJmapClient jmap, IJmapBlobService blobs)
         }
 
         var trash = MailboxRoles.Find(mailboxes.Value, WellKnownFolder.DeletedItems)?.Id;
-        var text = SieveScriptWriter.Write(state, trash);
+        var junk = MailboxRoles.Find(mailboxes.Value, WellKnownFolder.JunkEmail)?.Id;
+        var text = SieveScriptWriter.Write(state, trash, junk);
         using var content = new MemoryStream(Encoding.UTF8.GetBytes(text));
         var uploaded = await blobs.UploadAsync(account.AccountId, content, SieveType, cancellationToken).ConfigureAwait(false);
         if (!uploaded.IsSuccess)

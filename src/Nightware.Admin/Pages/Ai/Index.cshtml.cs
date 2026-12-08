@@ -135,10 +135,33 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
             MailAiMode.Hook => "The mail server sends inbound mail to Nightware's classifier; mail it judges junk goes to Junk" + (input.RejectAbove is { } r ? $", and phishing or malware at {r:0.##} confidence or more is refused." : "."),
             _ => "The mail server does not classify with AI.",
         });
+        if (outcome.JunkFiling is { } filing)
+        {
+            parts.Add(filing.IsSuccess
+                ? JunkFilingNotice(filing.Value)
+                : $"Mailboxes could not be set to file junk: {filing.Error!.Message} Apply again to retry.");
+        }
+
         parts.Add(input.TranscriptionUrl is null or { Length: 0 }
             ? "Nextcloud does not transcribe recordings."
             : input.SummariesOn ? "Nextcloud transcribes and summarises call recordings." : "Nextcloud transcribes call recordings.");
         return string.Join(" ", parts);
+    }
+
+    internal static string JunkFilingNotice(JunkFilingReport report)
+    {
+        string notice = $"{report.Ensured} {(report.Ensured == 1 ? "mailbox files" : "mailboxes file")} junk verdicts into Junk.";
+        if (report.OwnFilter.Count > 0)
+        {
+            notice += $" These keep their own mail filter and do not: {string.Join(", ", report.OwnFilter)}.";
+        }
+
+        if (report.Failed.Count > 0)
+        {
+            notice += $" These could not be set; apply again to retry: {string.Join(", ", report.Failed)}.";
+        }
+
+        return notice;
     }
 
     private async Task<IActionResult> RenderAsync(CancellationToken cancellationToken) =>

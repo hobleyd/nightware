@@ -1,6 +1,6 @@
 # ADR 0010 — AI services: one console page, Stalwart and Nextcloud configured from it
 
-Status: accepted (2026-12-08). Amends ADR 0001 §43 (threat submission is
+Status: accepted (2026-12-08), implemented in 1.94.0–1.96.0. Amends ADR 0001 §43 (threat submission is
 implemented) and ADR 0002 (a global-admin page that configures backends, and an
 internal endpoint on the console host).
 
@@ -77,21 +77,30 @@ hook (D3) and sets `x:SpamAi` to `Disable`. Either way a `ReloadSettings`
 follows. The page names the mode in use.
 
 ### D3 — CE fallback: a Nightware MTA hook
-`POST /internal/spam-hook` on the console host (not routed by Caddy; Stalwart
-reaches `http://admin:8080`). It builds the same kind of fact record Stalwart's
-AI stage sends (sender, Reply-To, auth results it can see, link texts and
-hosts, attachment names, trimmed body ≤ 6000 chars), asks the model for one of
-Stalwart's categories, and answers:
+`POST /internal/spam-hook` on the console host (not routed by Caddy, which
+answers `/console/internal/*` with 404; Stalwart reaches
+`http://nightware-admin:8080`). The model client lives in its own adapter,
+`Nightware.Adapters.Ai`. It builds a fact record like Stalwart's AI stage's
+(sender, Reply-To, subject, reply/unsubscribe markers, link texts with their
+real hosts, attachment names, body without quotes cut to 6000 chars; the hook
+gets no authentication results), asks the model for one of Stalwart's seven
+categories with a confidence, and answers:
 
-- removes any `X-Nightware-AI` the message arrived with, adds
-  `X-Nightware-AI: <category>; p=<confidence>; junk=<yes|no>`;
-- `reject` with `550 5.7.1` when the category is `phishing` or `malware` at or
-  above the reject threshold (default 0.95, configurable, can be off);
-- `accept` otherwise. **Any failure accepts unchanged** (fail open, bounded by
-  the hook's own timeout); Stalwart's `tempFailOnError` is false.
+- `accept` adding `X-Nightware-AI: <category>; p=<confidence>; junk=<yes|no>`;
+  `junk=yes` for `bulk_spam`, `phishing` and `malware` at or above 0.65;
+- `reject` with `550 5.7.1` for `phishing` or `malware` at or above the reject
+  threshold (default 0.95, configurable, empty never refuses);
+- `accept` unchanged on any failure (fail open): a configuration that does not
+  unseal, a model error, or the 15 s deadline. Stalwart waits 20 s and its
+  `tempFailOnError` is false, so a dead console never delays mail.
 
-Authenticated submissions and the stack's own subnet are excluded by the hook's
-`enable` expression.
+The hook's `enable` expression skips authenticated submissions and the stack's
+own subnet (`Ai__SkipNetworks`). Headers that arrive with the message are left
+as they are: a sender who forges `junk=yes` only files their own mail into
+Junk. laya-mlx answers a Jev `choice` with probabilities; an impersonation and a
+credential-request signal both at 0.8 or more make the verdict `phishing`.
+Verified on the dev stack: Stalwart calls the hook from outside the subnet
+with the sealed header, and not from inside it.
 
 ### D4 — The hook's config rides with the call
 The console seals `{kind, url, model, apiKey, thresholds}` with Data Protection
@@ -101,13 +110,16 @@ no store and only the console's key ring opens it. A request without a header
 that unseals is answered `accept` with no change.
 
 ### D5 — Filing into Junk on CE: the Nightware Sieve script
-`SieveScriptWriter` always starts the user's `nightware-rules` script with
-`if header :contains "X-Nightware-AI" "junk=yes" { fileinto :specialuse "\\Junk" "Junk"; stop; }`.
-The header is absent when nothing adds it, so this is inert on native mode and
-before the hook is on. When the hook is turned on, the console ensures every
-mailbox it manages has the script, active (rewriting an existing one from its
-parsed rules so they are kept); a mailbox with another active script is left
-alone and listed on the page.
+`SieveScriptWriter` starts the user's `nightware-rules` script, whenever the
+account has a Junk mailbox, with
+`if header :contains "X-Nightware-AI" "junk=yes" { fileinto :mailboxid "<junk>" "INBOX"; stop; }`,
+before the automatic reply and the rules (junk gets no reply). The header is
+absent when nothing adds it, so this is inert in native mode and before the
+hook is on. When the hook is turned on, the console rewrites every user
+mailbox's script from what it holds (carrying a Stalwart `VacationResponse`
+over, as the rule store does), active; a mailbox with another active script
+is left alone and named on the page. Verified: the block compiles in Stalwart
+1.1 and files `junk=yes` into Junk while `junk=no` stays in the Inbox.
 
 ### D6 — Threat submission
 `POST /security/threatSubmission/emailThreats` is implemented (amends ADR 0001
