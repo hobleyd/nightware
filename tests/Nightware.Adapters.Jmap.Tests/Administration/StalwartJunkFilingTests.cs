@@ -1,4 +1,5 @@
 using Nightware.Adapters.Jmap.Administration;
+using Nightware.Adapters.Jmap.Mail.Rules;
 using Nightware.Adapters.Jmap.Tests.Support;
 using Nightware.Application.Administration.Ai;
 
@@ -57,6 +58,22 @@ public sealed class StalwartJunkFilingTests : IAsyncDisposable
         JunkFilingReport report = (await Filing.EnsureAllAsync(Ct)).Value;
 
         report.Failed.ShouldBe(["dan@acme.example", "erin@acme.example"]);
+    }
+
+    [Fact]
+    public async Task An_active_script_that_already_files_junk_is_counted_and_not_rewritten()
+    {
+        _host.Stub("x:Account/query", StalwartManagementTestHost.AccountPage("""{"id":"a1","@type":"User","name":"fay","emailAddress":"fay@acme.example"}"""));
+        _host.Stub("SieveScript/get", """[["SieveScript/get",{"accountId":"a1","state":"s","list":[{"id":"s1","name":"nightware-rules","blobId":"B1","isActive":true}],"notFound":[]},"c0"]]""");
+        _host.Server.Given(Request.Create().WithPath("/jmap/download/a1/B1/nightware-rules").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/sieve").WithBody(SieveScriptWriter.Write(FilterState.Empty, null, "junk-id")));
+
+        JunkFilingReport report = (await Filing.EnsureAllAsync(Ct)).Value;
+
+        report.Ensured.ShouldBe(1);
+        report.Written.ShouldBe(0);
+        report.Failed.ShouldBeEmpty();
+        _host.Calls("SieveScript/set").ShouldBeEmpty();
     }
 
     [Fact]

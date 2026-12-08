@@ -13,7 +13,7 @@ public sealed record MailAiView(bool Licensed, MailAiMode Mode)
     public MailAiScoring Scoring { get; init; } = MailAiScoring.Automatic;
 
     /// <summary>The hook's refusal threshold; null never refuses (hook mode only).</summary>
-    public double? RejectAbove { get; init; } = SpamHookConfig.DefaultRejectAbove;
+    public double? RejectAbove { get; init; }
 
     /// <summary>The hook is there but its configuration does not open (the console's key ring changed): apply again.</summary>
     public bool HookUnreadable { get; init; }
@@ -112,7 +112,7 @@ public sealed record AiSettingsInput
 
     public MailAiScoring Scoring { get; init; } = MailAiScoring.Automatic;
 
-    public double? RejectAbove { get; init; } = SpamHookConfig.DefaultRejectAbove;
+    public double? RejectAbove { get; init; }
 
     public bool SummariesOn { get; init; }
 

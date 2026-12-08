@@ -41,6 +41,7 @@ public static class JmapAdministrationServiceCollectionExtensions
         services.TryAddScoped<Nightware.Application.Administration.Entities.IMtaStsPolicies, StalwartMtaStsPolicies>();
         services.TryAddScoped<Nightware.Application.Administration.Ai.IMailAi, StalwartMailAi>();
         services.TryAddScoped<Nightware.Application.Administration.Ai.IMailboxJunkFiling, StalwartJunkFiling>();
+        services.TryAddScoped<Nightware.Application.Administration.Ai.ISenderAuthenticator, StalwartSenderAuthenticator>();
         services.TryAddEnumerable(ServiceDescriptor.Scoped<IBackendStatus, StalwartBackendStatus>());
         return services;
     }

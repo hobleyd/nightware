@@ -21,6 +21,9 @@ internal sealed record LoadedFilter(string? ScriptId, bool IsActive, FilterState
     /// which activating ours would silently switch off.
     /// </summary>
     public string? ForeignActiveScript { get; init; }
+
+    /// <summary>The stored script already carries the junk test (<see cref="SieveScriptWriter.JunkVerdict"/>).</summary>
+    public bool FilesJunk { get; init; }
 }
 
 /// <summary>
@@ -65,7 +68,11 @@ internal sealed class NightwareSieve(IJmapClient jmap, IJmapBlobService blobs)
         var text = await reader.ReadToEndAsync(cancellationToken).ConfigureAwait(false);
 
         // A script of ours that no longer carries a readable state (edited by hand) starts again empty.
-        return new LoadedFilter(script.Id, script.IsActive == true, FilterState.FromScript(text) ?? FilterState.Empty) { ForeignActiveScript = foreign };
+        return new LoadedFilter(script.Id, script.IsActive == true, FilterState.FromScript(text) ?? FilterState.Empty)
+        {
+            ForeignActiveScript = foreign,
+            FilesJunk = text.Contains(SieveScriptWriter.JunkVerdict, StringComparison.Ordinal),
+        };
     }
 
     /// <summary>Writes <paramref name="state"/> as the script and makes it the active one.</summary>

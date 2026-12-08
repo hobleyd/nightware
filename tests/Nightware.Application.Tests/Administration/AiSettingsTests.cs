@@ -73,7 +73,7 @@ public sealed class AiSettingsTests
         SpamHookConfig config = SpamHookConfig.Unseal(_sealer, hook.SealedConfig)!;
         config.Endpoint.ShouldBe(Ollama);
         config.ApiKey.ShouldBe("k1");
-        config.RejectAbove.ShouldBe(SpamHookConfig.DefaultRejectAbove);
+        config.RejectAbove.ShouldBeNull("refusing is off until an admin sets a threshold");
         await _groupware.Received(1).ApplyAsync(
             Arg.Is<GroupwareAiChange>(c => c.ServiceUrl == new Uri("http://host.docker.internal:11434/v1") && c.SummaryModel == "gemma4:26b" && c.ApiKey == "k1" && c.Transcription == Speaches && c.TranscriptionApiKey == string.Empty),
             Ct);

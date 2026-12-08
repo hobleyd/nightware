@@ -27,6 +27,8 @@ the console's Nextcloud credential.
 | `AiMessageClassifier` (Ollama, OpenAI-compatible, Anthropic, Gemini, Jev), `MessageFacts` (MimeKit) | `Adapters.Ai` (new) |
 | `SpamHookEndpoint` (`POST /internal/spam-hook`) | `Admin/Hosting` |
 | Junk test in `SieveScriptWriter`; `StalwartJunkFiling` sweep | `Adapters.Jmap/Mail/Rules`, `Adapters.Jmap/Administration` |
+| `ISenderAuthenticator` → `StalwartSenderAuthenticator` (`TroubleshootDmarc`) | `Application/Administration/Ai`, `Adapters.Jmap/Administration` |
+| `KeepJunkFiling` + `JunkFilingSweep` (every `Ai__JunkFilingInterval`) | `Application/Administration/Ai`, `Admin/Hosting` |
 
 ## Done
 | Gap | Version |
@@ -34,6 +36,7 @@ the console's Nextcloud credential.
 | Threat submission | 1.94.0 |
 | AI page: Stalwart native/hook settings, Nextcloud transcripts and summaries | 1.95.0 |
 | Spam hook, model clients, Sieve junk filing | 1.96.0 |
+| Sender authentication for the hook, refusal off by default, periodic junk-filing sweep | 1.97.0 |
 
 ## Verified on the dev stack (2026-12-08)
 - The hook as `StalwartMailAi` writes it is accepted; Stalwart calls it from a
@@ -62,7 +65,24 @@ the console's Nextcloud credential.
 - laya-mlx's bridge answers the Jev `choice` with probabilities (`criteria`,
   not `options`, names the choices).
 
-Not verified live: Stalwart's native AI stage (needs an Enterprise licence),
+- Sender authentication (1.97.0): `TroubleshootDmarc` as the console's own
+  account answers in about 200 ms; a github.com sender from a GitHub address
+  passes SPF and DMARC, from 203.0.113.7 gets SPF softfail and DMARC fail.
+  Live classifier with the results (refusal threshold 0.95):
+
+  | Message | gemma4:26b (Ollama) | laya-mlx (Jev, without the results) |
+  |---|---|---|
+  | PayPal lookalike, DMARC none | phishing 1.00, refused | phishing 0.80, Junk |
+  | GitHub password reset, DMARC pass | transactional 1.00 | phishing 0.91, Junk, not refused |
+  | Hetzner invoice, DMARC pass | transactional 1.00 | transactional 0.47 |
+  | Newsletter, DMARC pass | newsletter 1.00 | legitimate 0.51 |
+  | Colleague, DMARC pass | legitimate 1.00 | legitimate 0.96 |
+
+  Given the results, laya-mlx called the lookalike legitimate (0.38–0.47), so
+  it classifies without them.
+
+Not verified live: the periodic sweep against Stalwart (the sweep's write is
+the Apply path's, verified above), Stalwart's native AI stage (needs an Enterprise licence),
 the Anthropic, OpenAI and Gemini wires (no keys here; built to their documented
 shapes), and a full click-through of the page (alice's OTP secret is not
 captured on this stack).

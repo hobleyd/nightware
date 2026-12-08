@@ -61,6 +61,21 @@ public sealed class AiMessageClassifierTests : IDisposable
     }
 
     [Fact]
+    public async Task Chat_models_see_the_senders_authentication_and_jev_does_not()
+    {
+        InboundMessage checkedPhish = Phish with { Authentication = new SenderAuthentication("none", "none", "fail") };
+        Answer("/api/chat", """{"message":{"content":"{\"category\":\"phishing\",\"confidence\":0.9}"}}""");
+        await Classifier.ClassifyAsync(Config(AiProviderKind.Ollama), checkedPhish, Ct);
+        Sent()["messages"]![1]!["content"]!.GetValue<string>().ShouldContain("\"dmarc\":\"fail\"");
+        AiMessageClassifier.Instructions.ShouldContain("fromDomainVerified");
+
+        _server.ResetLogEntries();
+        Answer("/v1/systemone", """{"answers":{"category":{"choice":"phishing","probabilities":{"phishing":0.9}},"impersonation":{"noul":0.1},"credential_request":{"noul":0.1}}}""");
+        await Classifier.ClassifyAsync(Config(AiProviderKind.TypeSafe), checkedPhish, Ct);
+        Sent()["state"]!.GetValue<string>().ShouldNotContain("authentication");
+    }
+
+    [Fact]
     public async Task Openai_compatible_servers_get_json_mode_and_a_bearer_key()
     {
         Answer("/v1/chat/completions", """{"choices":[{"message":{"role":"assistant","content":"{\"category\":\"bulk_spam\",\"confidence\":0.8}"}}]}""");

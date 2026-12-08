@@ -82,17 +82,36 @@ answers `/console/internal/*` with 404; Stalwart reaches
 `http://nightware-admin:8080`). The model client lives in its own adapter,
 `Nightware.Adapters.Ai`. It builds a fact record like Stalwart's AI stage's
 (sender, Reply-To, subject, reply/unsubscribe markers, link texts with their
-real hosts, attachment names, body without quotes cut to 6000 chars; the hook
-gets no authentication results), asks the model for one of Stalwart's seven
-categories with a confidence, and answers:
+real hosts, attachment names, body without quotes cut to 6000 chars) plus the sender's SPF, DKIM and DMARC
+results, asks the model for one of Stalwart's seven categories with a
+confidence, and answers:
 
-- `accept` adding `X-Nightware-AI: <category>; p=<confidence>; junk=<yes|no>`;
+- `accept` adding `X-Nightware-AI: <category>; p=<confidence>; junk=<yes|no>[; dmarc=<result>]`;
   `junk=yes` for `bulk_spam`, `phishing` and `malware` at or above 0.65;
 - `reject` with `550 5.7.1` for `phishing` or `malware` at or above the reject
-  threshold (default 0.95, configurable, empty never refuses);
+  threshold, unless the From domain passed DMARC. The threshold is empty
+  (never refuse) until an admin sets one: chat models' confidence is their own
+  say-so (gemma4:26b answered 1.00 for every sample), so no default threshold
+  means anything;
 - `accept` unchanged on any failure (fail open): a configuration that does not
   unseal, a model error, or the 15 s deadline. Stalwart waits 20 s and its
   `tempFailOnError` is false, so a dead console never delays mail.
+
+**Authentication (amended 2026-12-08).** Stalwart leaves its own
+`Authentication-Results` out of what it hands a hook, so the console asks
+Stalwart for them: the `TroubleshootDmarc` action (`x:Action/set`, permission
+`actionTroubleshootDmarc`) runs SPF, DKIM and DMARC for the message, client
+address, HELO and envelope as SMTP does, without the rest of the spam pipeline
+(about 200 ms on the dev stack). It gets 5 s of the 15 s; without an answer the
+model classifies without it. Chat models get `authentication: {spf, dkim,
+dmarc, fromDomainVerified}` and a rule that a verified organization's own
+domain is not phishing of it while a verified lookalike proves nothing.
+laya-mlx is not given them: with them it took the PayPal lookalike for
+legitimate (0.38–0.47) where it had said phishing 0.80. Verified live: a
+github.com sender from a GitHub address passes SPF and DMARC; the same From
+from another address gets SPF softfail and DMARC fail; with the results
+gemma4:26b refuses only the lookalike and laya-mlx files the real GitHub reset
+as Junk but no longer risks refusing it.
 
 The hook's `enable` expression skips authenticated submissions and the stack's
 own subnet (`Ai__SkipNetworks`). Headers that arrive with the message are left
@@ -118,9 +137,12 @@ account has a Junk mailbox, with
 before the automatic reply and the rules (junk gets no reply). The header is
 absent when nothing adds it, so this is inert in native mode and before the
 hook is on. When the hook is turned on, the console rewrites every user
-mailbox's script from what it holds (carrying a Stalwart `VacationResponse`
-over, as the rule store does), active; a mailbox with another active script
-is left alone and named on the page. Verified: the block compiles in Stalwart
+and shared mailbox's script from what it holds (carrying a Stalwart
+`VacationResponse` over, as the rule store does), active; a mailbox with
+another active script is left alone and named on the page. While the hook is
+on the console repeats this at start and every `Ai__JunkFilingInterval`
+(15 minutes; zero turns it off), skipping active scripts that already carry the
+junk test, so mailboxes created later join without another Apply. Verified: the block compiles in Stalwart
 1.1 and files `junk=yes` into Junk while `junk=no` stays in the Inbox.
 
 ### D6 — Threat submission

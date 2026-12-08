@@ -108,6 +108,8 @@ public static partial class AdminComposition
         var ai = new Nightware.Application.Administration.Ai.AiOptions();
         configuration.GetSection(Nightware.Application.Administration.Ai.AiOptions.SectionName).Bind(ai);
         services.TryAddSingleton(ai);
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddHostedService<JunkFilingSweep>();
         services.AddConsoleBackends(configuration);
         services.AddHttpClient<IGrafanaStatus, GrafanaStatus>(static http => http.Timeout = GrafanaStatus.Timeout);
         return services;

@@ -12,8 +12,8 @@ namespace Nightware.Adapters.Ai;
 /// <summary>
 /// The record of one message the model is shown, after Stalwart's own AI stage: sender, Reply-To, subject, whether it
 /// answers a thread or carries an unsubscribe option, link texts with their real destination hosts, attachment names
-/// and a body cut to <see cref="MaxBodyChars"/>. Quoted replies are dropped. Stalwart hands the hook no authentication
-/// results, so there are none here.
+/// and a body cut to <see cref="MaxBodyChars"/>. Quoted replies are dropped. SPF, DKIM and DMARC are there when the hook
+/// could check them, with whether the From domain is verified.
 /// </summary>
 internal static partial class MessageFacts
 {
@@ -21,7 +21,7 @@ internal static partial class MessageFacts
     internal const int MaxLinks = 20;
     internal const int MaxAttachments = 10;
 
-    public static JsonObject From(InboundMessage message)
+    public static JsonObject From(InboundMessage message, bool includeAuthentication = true)
     {
         ArgumentNullException.ThrowIfNull(message);
         MimeMessage mime = Parse(message);
@@ -37,6 +37,16 @@ internal static partial class MessageFacts
             ["listUnsubscribe"] = mime.Headers.Contains("List-Unsubscribe"),
             ["clientIp"] = message.ClientIp,
         };
+        if (includeAuthentication && message.Authentication is { } auth)
+        {
+            facts["authentication"] = new JsonObject
+            {
+                ["spf"] = auth.Spf,
+                ["dkim"] = auth.Dkim,
+                ["dmarc"] = auth.Dmarc,
+                ["fromDomainVerified"] = auth.FromDomainVerified,
+            };
+        }
 
         string? html = mime.HtmlBody;
         string text = mime.TextBody ?? (html is null ? string.Empty : HtmlToText(html));

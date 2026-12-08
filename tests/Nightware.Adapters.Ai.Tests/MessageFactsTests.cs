@@ -64,4 +64,15 @@ public sealed class MessageFactsTests
     [Fact]
     public void Headers_without_a_trailing_line_break_still_parse() =>
         MessageFacts.From(new InboundMessage(null, null, [], [KeyValuePair.Create("Subject", " Plain")], "text"))["subject"]!.GetValue<string>().ShouldBe("Plain");
+
+    [Fact]
+    public void Authentication_results_are_there_when_the_hook_had_them()
+    {
+        MessageFacts.From(Message("hi", ("Subject", "x"))).ContainsKey("authentication").ShouldBeFalse();
+
+        JsonObject facts = MessageFacts.From(Message("hi", ("Subject", "x")) with { Authentication = new SenderAuthentication("pass", "fail", "pass") });
+
+        facts["authentication"]!.ToJsonString().ShouldBe("""{"spf":"pass","dkim":"fail","dmarc":"pass","fromDomainVerified":true}""");
+        MessageFacts.From(Message("hi") with { Authentication = new SenderAuthentication("pass", "pass", "pass") }, includeAuthentication: false).ContainsKey("authentication").ShouldBeFalse();
+    }
 }

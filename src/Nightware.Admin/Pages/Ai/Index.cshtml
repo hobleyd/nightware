@@ -45,7 +45,7 @@
         }
         <p class="hint">@(mail.Licensed
             ? "Stalwart has an Enterprise licence, so it runs its own AI spam stage with this service."
-            : "Stalwart has no Enterprise licence, so Nightware classifies inbound mail itself (an MTA hook) and files what it judges junk into Junk through each mailbox's Nightware Sieve script. Mailboxes created later do so once you apply again.")</p>
+            : "Stalwart has no Enterprise licence, so Nightware classifies inbound mail itself (an MTA hook) and files what it judges junk into Junk through each mailbox's Nightware Sieve script. The console checks every mailbox again every quarter of an hour, so mailboxes created later join on their own.")</p>
     }
 
     <h2>Nextcloud</h2>
@@ -117,9 +117,9 @@
             else
             {
                 <label>Refuse phishing and malware at this confidence or more
-                    <input asp-for="Form.RejectAbove" inputmode="decimal" autocomplete="off" aria-describedby="reject-hint">
+                    <input asp-for="Form.RejectAbove" inputmode="decimal" autocomplete="off" placeholder="@SpamHookConfig.SuggestedRejectAbove.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" aria-describedby="reject-hint">
                 </label>
-                <p id="reject-hint" class="hint">Between 0.5 and 1; the sender gets a bounce. Leave empty to only file them into Junk.</p>
+                <p id="reject-hint" class="hint">Empty (the default) only files them into Junk. Between 0.5 and 1 bounces them to the sender. Most models report confidence that is not a real probability (some answer 1.00 for everything), so set this only for a model whose confidence you have checked. Senders whose domain passes DMARC are never bounced.</p>
             }
         </fieldset>
 

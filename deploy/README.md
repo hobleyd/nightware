@@ -657,11 +657,14 @@ replaces Talk's default public STUN server with ours.
   classifies inbound mail with: Stalwart's own AI stage when it has an
   Enterprise licence, otherwise the console's spam hook, which adds
   `X-Nightware-AI` (each mailbox's Nightware Sieve script files `junk=yes`
-  into Junk) and can refuse confident phishing at SMTP. The service URL is as
-  the containers reach it (`http://host.docker.internal:11434` for Ollama on
-  the Docker host). Mailboxes created after the settings were applied file
-  junk once their owner saves a rule or reply, or the settings are applied
-  again.
+  into Junk) and, once a threshold is set, refuses confident phishing at SMTP
+  from senders whose domain fails DMARC (checked through Stalwart's
+  `TroubleshootDmarc`, since Stalwart hands the hook no `Authentication-Results`).
+  The service URL is as the containers reach it
+  (`http://host.docker.internal:11434` for Ollama on the Docker host). The
+  console checks every 15 minutes (`Ai__JunkFilingInterval`) that each mailbox
+  files junk, so mailboxes created after the settings were applied join on
+  their own.
 - **The transcription server must take webm and Ogg**, since Talk sends the
   recording as stored and `integration_openai` labels it `file.mp3`. OpenAI
   and Whisper servers do (speaches 0.8.3 transcribed the webm correctly).

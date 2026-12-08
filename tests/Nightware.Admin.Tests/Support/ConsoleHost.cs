@@ -44,6 +44,7 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
         MailAi.GetAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.MailAiState(false, Nightware.Domain.Administration.MailAiMode.Off));
         GroupwareAi.GetAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.GroupwareAiState(false));
         JunkFiling.EnsureAllAsync(Arg.Any<CancellationToken>()).Returns(new Nightware.Application.Administration.Ai.JunkFilingReport(0, [], []));
+        Authenticator.CheckAsync(default!, default).ReturnsForAnyArgs(Error.BackendUnavailable("not checked in tests"));
         Entities.GetAsync(Acme, Arg.Any<CancellationToken>()).Returns(AcmeEntity);
         Entities.GetAsync(Other, Arg.Any<CancellationToken>()).Returns(OtherEntity);
         Entities.ListAsync(Arg.Any<CancellationToken>()).Returns(Result<IReadOnlyList<Entity>>.Success([AcmeEntity, OtherEntity]));
@@ -196,6 +197,8 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
 
     public Nightware.Application.Administration.Ai.IMessageClassifier Classifier { get; } = Substitute.For<Nightware.Application.Administration.Ai.IMessageClassifier>();
 
+    public Nightware.Application.Administration.Ai.ISenderAuthenticator Authenticator { get; } = Substitute.For<Nightware.Application.Administration.Ai.ISenderAuthenticator>();
+
     /// <summary><c>Admin:PublicHost</c>; unset unless a test sets it before the first client.</summary>
     public string? PublicHost { get; set; }
 
@@ -306,7 +309,8 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
             services.RemoveAll<Nightware.Application.Administration.Ai.IGroupwareAi>();
             services.RemoveAll<Nightware.Application.Administration.Ai.IMailboxJunkFiling>();
             services.RemoveAll<Nightware.Application.Administration.Ai.IMessageClassifier>();
-            services.AddSingleton(MailAi).AddSingleton(GroupwareAi).AddSingleton(JunkFiling).AddSingleton(Classifier);
+            services.RemoveAll<Nightware.Application.Administration.Ai.ISenderAuthenticator>();
+            services.AddSingleton(MailAi).AddSingleton(GroupwareAi).AddSingleton(JunkFiling).AddSingleton(Classifier).AddSingleton(Authenticator);
             services.RemoveAll<IGrafanaStatus>();
             services.AddSingleton(Grafana);
             services.RemoveAll<IBackendStatus>();

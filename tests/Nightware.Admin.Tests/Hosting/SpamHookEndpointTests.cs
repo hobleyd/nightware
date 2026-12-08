@@ -63,7 +63,7 @@ public sealed class SpamHookEndpointTests : IAsyncDisposable
         header["value"]!.GetValue<string>().ShouldBe("bulk_spam; p=0.90; junk=yes");
         await _host.Classifier.Received(1).ClassifyAsync(
             Arg.Is<SpamHookConfig>(c => c.Model == "gemma"),
-            Arg.Is<InboundMessage>(m => m.ClientIp == "172.31.250.1" && m.Recipients.Single() == "alice@nightware.localhost" && m.Headers.Count == 3 && m.Contents == "hook probe body\r\n"),
+            Arg.Is<InboundMessage>(m => m.ClientIp == "172.31.250.1" && m.Helo == "probe.example.org" && m.Recipients.Single() == "alice@nightware.localhost" && m.Headers.Count == 3 && m.Contents == "hook probe body\r\n"),
             Arg.Any<CancellationToken>());
     }
 
@@ -75,6 +75,7 @@ public sealed class SpamHookEndpointTests : IAsyncDisposable
 
         JsonObject answer = await PostAsync(config);
 
+        await _host.Authenticator.Received(1).CheckAsync(Arg.Is<InboundMessage>(m => m.ClientIp == "172.31.250.1"), Arg.Any<CancellationToken>());
         answer["action"]!.GetValue<string>().ShouldBe("reject");
         answer["response"]!["status"]!.GetValue<int>().ShouldBe(550);
         answer["response"]!["enhanced_status"]!.GetValue<string>().ShouldBe("5.7.1");

@@ -13,7 +13,8 @@ namespace Nightware.Adapters.Jmap.Administration;
 /// <summary>
 /// <see cref="IMailboxJunkFiling"/> with the console's credential: each user account's Nightware script is rewritten from
 /// the rules and reply it already holds, through the same <see cref="NightwareSieve"/> the façade uses, so it gains the
-/// junk test and becomes the active script. Lists and groups have no mailbox and are skipped.
+/// junk test and becomes the active script; an active script that already has it is left as it is. Lists have no
+/// mailbox and are skipped.
 /// </summary>
 internal sealed partial class StalwartJunkFiling(IStalwartManagementClient management, ILogger<StalwartJunkFiling> logger) : IMailboxJunkFiling
 {
@@ -35,6 +36,7 @@ internal sealed partial class StalwartJunkFiling(IStalwartManagementClient manag
         }
 
         int ensured = 0;
+        int written = 0;
         List<string> own = [];
         List<string> failed = [];
         foreach (StalwartAccount user in accounts.Value)
@@ -50,12 +52,19 @@ internal sealed partial class StalwartJunkFiling(IStalwartManagementClient manag
                 continue;
             }
 
+            if (loaded.IsSuccess && loaded.Value is { Exists: true, IsActive: true, FilesJunk: true })
+            {
+                ensured++;
+                continue;
+            }
+
             Result saved = loaded.IsSuccess
                 ? await SaveAsync(jmap, sieve, account, loaded.Value, cancellationToken).ConfigureAwait(false)
                 : Result.Failure(loaded.Error!);
             if (saved.IsSuccess)
             {
                 ensured++;
+                written++;
             }
             else
             {
@@ -64,8 +73,8 @@ internal sealed partial class StalwartJunkFiling(IStalwartManagementClient manag
             }
         }
 
-        LogEnsured(logger, ensured, own.Count, failed.Count);
-        return new JunkFilingReport(ensured, own, failed);
+        LogEnsured(logger, ensured, written, own.Count, failed.Count);
+        return new JunkFilingReport(ensured, own, failed) { Written = written };
     }
 
     /// <summary>
@@ -118,8 +127,8 @@ internal sealed partial class StalwartJunkFiling(IStalwartManagementClient manag
         return users;
     }
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Junk filing: {Ensured} mailboxes run Nightware's script, {Own} keep their own filter, {Failed} failed")]
-    private static partial void LogEnsured(ILogger logger, int ensured, int own, int failed);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Junk filing: {Ensured} mailboxes run Nightware's script ({Written} written now), {Own} keep their own filter, {Failed} failed")]
+    private static partial void LogEnsured(ILogger logger, int ensured, int written, int own, int failed);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Junk filing could not write {Address}'s Nightware script ({Kind})")]
     private static partial void LogFailed(ILogger logger, string address, ErrorKind kind);

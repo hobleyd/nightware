@@ -11,10 +11,14 @@ public sealed class SpamHookTests
 
     private readonly ISecretSealer _sealer = Substitute.For<ISecretSealer>();
     private readonly IMessageClassifier _classifier = Substitute.For<IMessageClassifier>();
+    private readonly ISenderAuthenticator _authenticator = Substitute.For<ISenderAuthenticator>();
+
+    public SpamHookTests() =>
+        _authenticator.CheckAsync(default!, default).ReturnsForAnyArgs(Error.BackendUnavailable("not checked"));
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private ClassifyInboundMessage Classify => new(_sealer, _classifier);
+    private ClassifyInboundMessage Classify => new(_sealer, _classifier, _authenticator);
 
     private void Sealed(SpamHookConfig config)
     {
@@ -52,7 +56,7 @@ public sealed class SpamHookTests
     [Fact]
     public async Task The_verdict_is_classified_with_the_unsealed_service()
     {
-        Sealed(Config with { ApiKey = "k" });
+        Sealed(Config with { ApiKey = "k", RejectAbove = 0.95 });
         _classifier.ClassifyAsync(default!, default!, Ct).ReturnsForAnyArgs(new MessageVerdict(SpamCategories.Phishing, 0.99));
 
         (SpamHookDecision decision, Error? failure) = await Classify.ExecuteAsync("sealed", Message, Ct);
@@ -61,6 +65,50 @@ public sealed class SpamHookTests
         decision.ShouldBe(new SpamHookDecision("phishing; p=0.99; junk=yes", true));
         await _classifier.Received(1).ClassifyAsync(Arg.Is<SpamHookConfig>(c => c.ApiKey == "k" && c.Model == "gemma"), Message, Arg.Any<CancellationToken>());
     }
+
+    [Fact]
+    public async Task The_senders_authentication_goes_to_the_model_and_a_verified_domain_is_filed_not_refused()
+    {
+        Sealed(Config with { RejectAbove = 0.95 });
+        var verified = new SenderAuthentication("pass", "pass", "pass");
+        _authenticator.CheckAsync(Message, Arg.Any<CancellationToken>()).Returns(verified);
+        _classifier.ClassifyAsync(default!, default!, Ct).ReturnsForAnyArgs(new MessageVerdict(SpamCategories.Phishing, 0.99));
+
+        (SpamHookDecision decision, _) = await Classify.ExecuteAsync("sealed", Message, Ct);
+
+        decision.ShouldBe(new SpamHookDecision("phishing; p=0.99; junk=yes; dmarc=pass", false));
+        await _classifier.Received(1).ClassifyAsync(Arg.Any<SpamHookConfig>(), Arg.Is<InboundMessage>(m => m.Authentication == verified), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task A_slow_authentication_check_is_given_up_and_the_model_classifies_without_it()
+    {
+        Sealed(Config with { RejectAbove = 0.95 });
+        _authenticator.CheckAsync(default!, Ct).ReturnsForAnyArgs(async c =>
+        {
+            await Task.Delay(Timeout.Infinite, c.Arg<CancellationToken>());
+            return Result<SenderAuthentication>.Success(new SenderAuthentication("pass", "pass", "pass"));
+        });
+        _classifier.ClassifyAsync(default!, default!, Ct).ReturnsForAnyArgs(new MessageVerdict(SpamCategories.Phishing, 0.99));
+
+        (SpamHookDecision decision, Error? failure) = await Classify.ExecuteAsync("sealed", Message, Ct);
+
+        failure.ShouldBeNull();
+        decision.ShouldBe(new SpamHookDecision("phishing; p=0.99; junk=yes", true));
+        await _classifier.Received(1).ClassifyAsync(Arg.Any<SpamHookConfig>(), Arg.Is<InboundMessage>(m => m.Authentication == null), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData("fail", true)]
+    [InlineData("none", true)]
+    [InlineData("pass", false)]
+    public void Only_mail_whose_from_domain_is_not_verified_is_refused(string dmarc, bool reject) =>
+        ClassifyInboundMessage.Decide(Config with { RejectAbove = 0.9 }, new MessageVerdict(SpamCategories.Malware, 0.99), new SenderAuthentication("pass", "none", dmarc))
+            .ShouldBe(new SpamHookDecision($"malware; p=0.99; junk=yes; dmarc={dmarc}", reject));
+
+    [Fact]
+    public void Refusing_is_off_until_a_threshold_is_set() =>
+        new SpamHookConfig(AiProviderKind.Ollama, null, "m", null).RejectAbove.ShouldBeNull();
 
     [Theory]
     [InlineData("phishing", 0.97, 0.95, "phishing; p=0.97; junk=yes", true)]

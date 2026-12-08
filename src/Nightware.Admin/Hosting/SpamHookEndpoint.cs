@@ -79,7 +79,7 @@ public static partial class SpamHookEndpoint
             };
     }
 
-    /// <summary>The DATA-stage request: <c>context.client.ip</c>, <c>envelope.from/to</c>, <c>message.headers</c> (name, raw value) and <c>contents</c>.</summary>
+    /// <summary>The DATA-stage request: <c>context.client.ip</c> and <c>helo</c>, <c>envelope.from/to</c>, <c>message.headers</c> (name, raw value) and <c>contents</c>.</summary>
     internal static InboundMessage? Read(JsonNode? root)
     {
         if (root?["message"] is not JsonObject message)
@@ -102,7 +102,10 @@ public static partial class SpamHookEndpoint
         List<string> recipients = root["envelope"]?["to"] is JsonArray to
             ? [.. to.Select(static r => Text(r?["address"])).OfType<string>()]
             : [];
-        return new InboundMessage(Text(root["context"]?["client"]?["ip"]), Text(root["envelope"]?["from"]?["address"]), recipients, headers, Text(message["contents"]) ?? string.Empty);
+        return new InboundMessage(Text(root["context"]?["client"]?["ip"]), Text(root["envelope"]?["from"]?["address"]), recipients, headers, Text(message["contents"]) ?? string.Empty)
+        {
+            Helo = Text(root["context"]?["client"]?["helo"]),
+        };
     }
 
     private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;

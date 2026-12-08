@@ -17,11 +17,14 @@ public sealed record SpamHookConfig(AiProviderKind Kind, Uri? Url, string Model,
     /// <summary>The request header the sealed configuration rides in.</summary>
     public const string HeaderName = "X-Nightware-Ai-Config";
 
-    /// <summary>Default confidence at or above which phishing and malware are refused at SMTP.</summary>
-    public const double DefaultRejectAbove = 0.95;
+    /// <summary>
+    /// The refusal threshold the page suggests. Refusing is off until an admin sets one: most models' confidence is
+    /// their own say-so, not a probability (gemma answers 1.00 for everything), so a threshold on it guards nothing.
+    /// </summary>
+    public const double SuggestedRejectAbove = 0.95;
 
-    /// <summary>Confidence at or above which phishing and malware are refused at SMTP; null never refuses.</summary>
-    public double? RejectAbove { get; init; } = DefaultRejectAbove;
+    /// <summary>Confidence at or above which phishing and malware are refused at SMTP; null (the default) never refuses.</summary>
+    public double? RejectAbove { get; init; }
 
     /// <summary>Confidence at or above which a junk category files the message into Junk.</summary>
     public double JunkAbove { get; init; } = 0.65;

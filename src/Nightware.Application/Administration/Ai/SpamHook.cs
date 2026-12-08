@@ -7,7 +7,33 @@ namespace Nightware.Application.Administration.Ai;
 /// <summary>An inbound message as Stalwart's MTA hook hands it over at DATA (ADR 0010 D3).</summary>
 /// <param name="Headers">Name and raw value (leading space and CRLF included), in order; Stalwart's own headers are not among them.</param>
 /// <param name="Contents">The body, after the headers.</param>
-public sealed record InboundMessage(string? ClientIp, string? MailFrom, IReadOnlyList<string> Recipients, IReadOnlyList<KeyValuePair<string, string>> Headers, string Contents);
+public sealed record InboundMessage(string? ClientIp, string? MailFrom, IReadOnlyList<string> Recipients, IReadOnlyList<KeyValuePair<string, string>> Headers, string Contents)
+{
+    /// <summary>The name the client gave in EHLO/HELO.</summary>
+    public string? Helo { get; init; }
+
+    /// <summary>SPF, DKIM and DMARC as checked for this message; null when they could not be checked.</summary>
+    public SenderAuthentication? Authentication { get; init; }
+}
+
+/// <summary>
+/// Sender authentication results, each lower-case as in <c>Authentication-Results</c> (<c>pass</c>, <c>fail</c>,
+/// <c>softfail</c>, <c>neutral</c>, <c>temperror</c>, <c>permerror</c>, <c>none</c>). Stalwart leaves its own
+/// <c>Authentication-Results</c> out of what it hands the hook, so the hook asks for them (ADR 0010 D3).
+/// </summary>
+public sealed record SenderAuthentication(string Spf, string Dkim, string Dmarc)
+{
+    public const string Pass = "pass";
+
+    /// <summary>DMARC passed: the From domain really sent the message (aligned SPF or DKIM).</summary>
+    public bool FromDomainVerified => Dmarc == Pass;
+}
+
+/// <summary>Checks SPF, DKIM and DMARC for an inbound message as the mail server would.</summary>
+public interface ISenderAuthenticator
+{
+    Task<Result<SenderAuthentication>> CheckAsync(InboundMessage message, CancellationToken cancellationToken);
+}
 
 /// <summary>A model's verdict: one of <see cref="SpamCategories.All"/> and its confidence (0–1).</summary>
 public sealed record MessageVerdict(string Category, double Confidence);
@@ -66,14 +92,19 @@ public sealed record SpamHookDecision(string? Header, bool Reject)
 /// The spam hook's decision for one message (ADR 0010 D3). The configuration arrives sealed with the request; one that
 /// does not open, or any failure to classify, leaves the message unchanged (fail open). A sender who forges the verdict
 /// header can only file their own mail into Junk, so headers that arrive with the message are left as they are.
+/// The sender's SPF, DKIM and DMARC results go to the model with the message; when they cannot be had in
+/// <see cref="AuthenticationDeadline"/> the model classifies without them.
 /// </summary>
-public sealed class ClassifyInboundMessage(ISecretSealer sealer, IMessageClassifier classifier)
+public sealed class ClassifyInboundMessage(ISecretSealer sealer, IMessageClassifier classifier, ISenderAuthenticator authenticator)
 {
     /// <summary>
     /// How long one classification may take. Stalwart waits 20 s for the hook (then skips it); the hook answers before
     /// that, accepting the message unchanged when the model is slower.
     /// </summary>
     public static readonly TimeSpan Deadline = TimeSpan.FromSeconds(15);
+
+    /// <summary>How long the authentication check may take of <see cref="Deadline"/>.</summary>
+    public static readonly TimeSpan AuthenticationDeadline = TimeSpan.FromSeconds(5);
 
     public async Task<(SpamHookDecision Decision, Error? Failure)> ExecuteAsync(string? sealedConfig, InboundMessage message, CancellationToken cancellationToken)
     {
@@ -84,6 +115,7 @@ public sealed class ClassifyInboundMessage(ISecretSealer sealer, IMessageClassif
             return (SpamHookDecision.Unchanged, Error.Forbidden("The hook's configuration did not open."));
         }
 
+        message = message with { Authentication = await AuthenticateAsync(message, cancellationToken).ConfigureAwait(false) };
         Result<MessageVerdict> verdict;
         try
         {
@@ -99,15 +131,42 @@ public sealed class ClassifyInboundMessage(ISecretSealer sealer, IMessageClassif
             return (SpamHookDecision.Unchanged, verdict.Error);
         }
 
-        return (Decide(config, verdict.Value), null);
+        return (Decide(config, verdict.Value, message.Authentication), null);
     }
 
-    public static SpamHookDecision Decide(SpamHookConfig config, MessageVerdict verdict)
+    private async Task<SenderAuthentication?> AuthenticateAsync(InboundMessage message, CancellationToken cancellationToken)
     {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(AuthenticationDeadline);
+        try
+        {
+            Result<SenderAuthentication> checkedResult = await authenticator.CheckAsync(message, deadline.Token).ConfigureAwait(false);
+            return checkedResult.IsSuccess ? checkedResult.Value : null;
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The verdict header and whether to refuse. Mail from a DMARC-verified From domain is never refused, only filed: a
+    /// verified sender is who it says it is, and a model's mistake about it should cost a trip to Junk, not a bounce.
+    /// </summary>
+    public static SpamHookDecision Decide(SpamHookConfig config, MessageVerdict verdict, SenderAuthentication? authentication = null)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(verdict);
         double p = Math.Clamp(verdict.Confidence, 0, 1);
         bool junk = SpamCategories.IsJunk(verdict.Category) && p >= config.JunkAbove;
-        bool reject = SpamCategories.IsDangerous(verdict.Category) && config.RejectAbove is { } above && p >= above;
+        bool reject = SpamCategories.IsDangerous(verdict.Category) && config.RejectAbove is { } above && p >= above
+            && authentication?.FromDomainVerified != true;
         string header = string.Create(CultureInfo.InvariantCulture, $"{verdict.Category}; p={p:0.00}; junk={(junk ? "yes" : "no")}");
+        if (authentication is not null)
+        {
+            header += $"; dmarc={authentication.Dmarc}";
+        }
+
         return new SpamHookDecision(header, reject);
     }
 }

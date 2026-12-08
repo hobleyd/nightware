@@ -192,7 +192,7 @@ public sealed class AiForm
 
     public bool Shadow { get; set; }
 
-    public string? RejectAbove { get; set; } = SpamHookConfig.DefaultRejectAbove.ToString("0.##", CultureInfo.InvariantCulture);
+    public string? RejectAbove { get; set; }
 
     public bool SummariesOn { get; set; }
 

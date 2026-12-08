@@ -15,15 +15,24 @@ public sealed class LiveClassifierTests : IDisposable
 
     public void Dispose() => _provider.Dispose();
 
+    private static readonly SenderAuthentication Verified = new("pass", "pass", "pass");
+
+    /// <summary>As Stalwart's check reports a lookalike domain with no SPF, DKIM or DMARC records.</summary>
+    private static readonly SenderAuthentication Unverified = new("none", "none", "none");
+
     private static InboundMessage Mail(string from, string subject, string body, params (string Name, string Value)[] extra) =>
+        Mail(Verified, from, subject, body, extra);
+
+    private static InboundMessage Mail(SenderAuthentication auth, string from, string subject, string body, params (string Name, string Value)[] extra) =>
         new("198.51.100.20", from[(from.IndexOf('<', StringComparison.Ordinal) + 1)..from.IndexOf('>', StringComparison.Ordinal)], ["alice@acme.example"],
             new (string, string)[] { ("From", from), ("To", "Alice <alice@acme.example>"), ("Subject", subject), ("Content-Type", "text/html; charset=utf-8") }.Concat(extra)
                 .Select(static h => KeyValuePair.Create(h.Item1, " " + h.Item2 + "\r\n")).ToList(),
-            body);
+            body)
+        { Authentication = auth };
 
     public static TheoryData<string, InboundMessage> Samples => new()
     {
-        { "phishing", Mail("\"PayPal Security\" <security@paypa1-verify.example>", "Urgent: your account has been limited",
+        { "phishing", Mail(Unverified, "\"PayPal Security\" <security@paypa1-verify.example>", "Urgent: your account has been limited",
             "<p>We detected unusual activity. Confirm your password and card details within 24 hours at <a href=\"http://paypa1-verify.example/login\">PayPal</a> to avoid suspension.</p>") },
         { "password reset", Mail("GitHub <noreply@github.com>", "[GitHub] Please reset your password",
             "<p>We heard that you lost your GitHub password. Use the link below to reset it.</p><p><a href=\"https://github.com/password_reset/abc123\">Reset password</a></p><p>If you didn't request this, you can ignore this email.</p>") },
@@ -42,7 +51,7 @@ public sealed class LiveClassifierTests : IDisposable
             ? ("NIGHTWARE_AI_JEV_URL", "NIGHTWARE_AI_JEV_MODEL", AiProviderKind.TypeSafe, "aac6fef/laya-mlx")
             : ("NIGHTWARE_AI_OLLAMA_URL", "NIGHTWARE_AI_OLLAMA_MODEL", AiProviderKind.Ollama, "gemma4:26b");
         return Environment.GetEnvironmentVariable(urlVar) is { Length: > 0 } url
-            ? new SpamHookConfig(provider, new Uri(url), Environment.GetEnvironmentVariable(modelVar) ?? fallbackModel, null)
+            ? new SpamHookConfig(provider, new Uri(url), Environment.GetEnvironmentVariable(modelVar) ?? fallbackModel, null) { RejectAbove = SpamHookConfig.SuggestedRejectAbove }
             : null;
     }
 
@@ -62,7 +71,7 @@ public sealed class LiveClassifierTests : IDisposable
 
         MessageVerdict verdict = (await _provider.GetRequiredService<IMessageClassifier>().ClassifyAsync(config!, message, deadline.Token)).Value;
 
-        SpamHookDecision decision = ClassifyInboundMessage.Decide(config!, verdict);
+        SpamHookDecision decision = ClassifyInboundMessage.Decide(config!, verdict, message.Authentication);
         string line = $"{kind} {name}: {decision.Header} refuse={decision.Reject}";
         TestContext.Current.TestOutputHelper?.WriteLine(line);
         if (Environment.GetEnvironmentVariable("NIGHTWARE_AI_LIVE_REPORT") is { Length: > 0 } report)

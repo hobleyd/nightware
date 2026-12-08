@@ -162,4 +162,11 @@ public sealed class AiPageTests : IAsyncDisposable
         form.RejectAbove.ShouldBeNull();
         form.TranscriptionUrl.ShouldBeNull();
     }
+
+    [Fact]
+    public void A_new_form_does_not_refuse_mail()
+    {
+        new AiForm().RejectAbove.ShouldBeNull();
+        AiForm.From(new AiOverview(new MailAiView(false, MailAiMode.Off), new GroupwareAiState(false))).RejectAbove.ShouldBeNull();
+    }
 }
