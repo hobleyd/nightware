@@ -103,7 +103,11 @@ transcription server is kept in the same sealed record, so **Call
 transcription** can be switched off and on without entering it again. Each of
 the LLM and the Type 1 model has a **Test** button: the service as entered
 classifies a plain phishing sample the way the hook would, and the page shows
-its verdict and time.
+its verdict and time. The Type 1 model may also be laya-serve (upstream
+Laya on Linux, as ishtar runs it; ansible 7795cec): it routes between its own
+checkpoints and refuses (422) a model name it does not publish, so the Jev
+request never names one, and it has no `/v1/models`, so its loaded checkpoints
+are read from `/health` with the key (verified against laya 0.5.13).
 
 ### D2 — Native when licensed, hook otherwise
 The page reads `x:Enterprise`. Licensed: it writes `x:AiModel` + `x:SpamAi`

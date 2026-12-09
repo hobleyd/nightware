@@ -7,7 +7,8 @@ namespace Nightware.Adapters.Ai.Tests;
 
 /// <summary>
 /// The classifier against real local models, with mail that must not be refused beside a phishing sample. Opt-in:
-/// <c>NIGHTWARE_AI_OLLAMA_URL</c> (+ <c>NIGHTWARE_AI_OLLAMA_MODEL</c>) and/or <c>NIGHTWARE_AI_JEV_URL</c> (+ <c>NIGHTWARE_AI_JEV_MODEL</c>).
+/// <c>NIGHTWARE_AI_OLLAMA_URL</c> (+ <c>NIGHTWARE_AI_OLLAMA_MODEL</c>) and/or <c>NIGHTWARE_AI_JEV_URL</c> (+ <c>NIGHTWARE_AI_JEV_KEY</c>
+/// for a laya-serve that asks for one).
 /// </summary>
 public sealed class LiveClassifierTests : IDisposable
 {
@@ -51,7 +52,8 @@ public sealed class LiveClassifierTests : IDisposable
             ? ("NIGHTWARE_AI_JEV_URL", "NIGHTWARE_AI_JEV_MODEL", AiProviderKind.TypeSafe, "aac6fef/laya-mlx")
             : ("NIGHTWARE_AI_OLLAMA_URL", "NIGHTWARE_AI_OLLAMA_MODEL", AiProviderKind.Ollama, "gemma4:26b");
         return Environment.GetEnvironmentVariable(urlVar) is { Length: > 0 } url
-            ? new SpamHookConfig(provider, new Uri(url), Environment.GetEnvironmentVariable(modelVar) ?? fallbackModel, null) { RejectAbove = SpamHookConfig.SuggestedRejectAbove }
+            ? new SpamHookConfig(provider, new Uri(url), Environment.GetEnvironmentVariable(modelVar) ?? fallbackModel,
+                kind == "jev" ? Environment.GetEnvironmentVariable("NIGHTWARE_AI_JEV_KEY") : null) { RejectAbove = SpamHookConfig.SuggestedRejectAbove }
             : null;
     }
 

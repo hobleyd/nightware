@@ -60,6 +60,22 @@ public sealed class AiModelCatalogTests : IDisposable
     }
 
     [Fact]
+    public async Task Laya_serve_without_a_model_list_names_the_checkpoints_its_health_lists_with_the_key()
+    {
+        // As laya 0.5.13 answered: no /v1/models, and /health names its loaded checkpoints only with the key.
+        _server.Given(Request.Create().WithPath("/v1/models").UsingGet()).RespondWith(Response.Create().WithStatusCode(404));
+        _server.Given(Request.Create().WithPath("/health").UsingGet().WithHeader("Authorization", "Bearer lk"))
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"status":"ok","loaded":["english","multilingual"],"device":"cpu"}"""));
+        _server.Given(Request.Create().WithPath("/health").UsingGet().WithHeader("Authorization", "Bearer wrong"))
+            .RespondWith(Response.Create().WithStatusCode(401));
+        _server.Given(Request.Create().WithPath("/health").UsingGet()).AtPriority(10).RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"status":"ok"}"""));
+
+        (await Catalog.ListAsync(AiProviderKind.TypeSafe, Url(), "lk", Ct)).Value.ShouldBe(["english", "multilingual"]);
+        (await Catalog.ListAsync(AiProviderKind.TypeSafe, Url(), "wrong", Ct)).Error!.Message.ShouldContain("check the API key");
+        (await Catalog.ListAsync(AiProviderKind.TypeSafe, Url(), null, Ct)).Error!.Message.ShouldContain("without its API key");
+    }
+
+    [Fact]
     public async Task Anthropic_and_gemini_are_asked_with_their_own_headers()
     {
         Answer("/v1/models", """{"data":[{"id":"claude-haiku-5-5","type":"model"}]}""");

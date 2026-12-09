@@ -115,7 +115,7 @@ internal sealed partial class AiMessageClassifier(HttpClient http, ILogger<AiMes
                 ["contents"] = new JsonArray(new JsonObject { ["role"] = "user", ["parts"] = new JsonArray(new JsonObject { ["text"] = user }) }),
                 ["generationConfig"] = new JsonObject { ["responseMimeType"] = "application/json", ["temperature"] = 0 },
             }),
-            AiProviderKind.TypeSafe => (At(baseUrl, null, "v1/systemone"), JevRequest(config.Model, facts)),
+            AiProviderKind.TypeSafe => (At(baseUrl, null, "v1/systemone"), JevRequest(facts)),
             _ => throw new ArgumentOutOfRangeException(nameof(config)),
         };
 
@@ -236,17 +236,11 @@ internal sealed partial class AiMessageClassifier(HttpClient http, ILogger<AiMes
         return new MessageVerdict(choice, p);
     }
 
-    /// <summary>The Jev request; the model is named only when one was configured (the laya-mlx bridge serves one and needs none).</summary>
-    private static JsonObject JevRequest(string model, string facts)
-    {
-        JsonObject request = JevQuestions(facts);
-        if (!string.IsNullOrWhiteSpace(model))
-        {
-            request["model"] = model;
-        }
-
-        return request;
-    }
+    /// <summary>
+    /// The Jev request, naming no model: the laya-mlx bridge serves one, and laya-serve routes between its own by the
+    /// message's language and refuses (422) a name it does not publish, such as laya-mlx's (verified 2026-12-09).
+    /// </summary>
+    private static JsonObject JevRequest(string facts) => JevQuestions(facts);
 
     private static JsonObject JevQuestions(string facts) => new()
     {

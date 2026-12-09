@@ -91,7 +91,9 @@
 
   function askTypeOne() {
     ask("typeOne", "typesafe", typeOneUrl.value, typeOneKey && typeOneKey.value, function (models) {
-      typeOneStatus.textContent = "This bridge serves " + models[0] + ".";
+      typeOneStatus.textContent = models.length === 1
+        ? "This server serves " + models[0] + "."
+        : "This server routes between " + models.join(", ") + " by each message's language.";
     }, typeOneStatus);
   }
 

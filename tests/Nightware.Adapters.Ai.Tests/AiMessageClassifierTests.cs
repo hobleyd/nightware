@@ -131,7 +131,7 @@ public sealed class AiMessageClassifierTests : IDisposable
         MessageVerdict verdict = (await Classifier.ClassifyAsync(Config(AiProviderKind.TypeSafe), Phish, Ct)).Value;
 
         verdict.ShouldBe(new MessageVerdict("bulk_spam", 0.685));
-        Sent()["model"]!.GetValue<string>().ShouldBe("m1");
+        Sent().ContainsKey("model").ShouldBeFalse("laya-serve refuses a model name it does not publish");
         JsonObject questions = Sent()["questions"]!.AsObject();
         questions["category"]!["type"]!.GetValue<string>().ShouldBe("choice");
         questions["category"]!["criteria"]!.AsObject().Count.ShouldBe(7);
@@ -177,7 +177,7 @@ public sealed class AiMessageClassifierTests : IDisposable
     }
 
     [Fact]
-    public async Task Jev_names_no_model_when_none_was_configured()
+    public async Task Jev_names_no_model_when_none_is_configured_either()
     {
         Answer("/v1/systemone", """{"answers":{"category":{"choice":"legitimate","probabilities":{"legitimate":0.9}},"impersonation":{"noul":0.1},"credential_request":{"noul":0.1}}}""");
 
