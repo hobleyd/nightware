@@ -40,6 +40,12 @@ public sealed class ReportedThreatsRefreshTests : IAsyncDisposable
         using ReportedThreatsRefresh refresh = Refresh(TimeSpan.FromMinutes(5));
         await refresh.StartAsync(Ct);
         await WaitForReadsAsync(1);
+        // The cache is filled after the read returns, on the refresh's own thread.
+        for (int i = 0; i < 200 && _cache.Get(ReportedThreatsCache.Lifetime) is null; i++)
+        {
+            await Task.Delay(10, Ct);
+        }
+
         _cache.Get(ReportedThreatsCache.Lifetime).ShouldNotBeNull();
 
         _time.Advance(TimeSpan.FromMinutes(5));
