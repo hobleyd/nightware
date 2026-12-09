@@ -3,7 +3,7 @@
 @using Nightware.Admin.Pages.Ai
 @using Nightware.Application.Administration.Ai
 @using Nightware.Domain.Administration
-@{ ViewData["Title"] = "AI services"; }
+@{ ViewData["Title"] = "AI services"; ViewData["Wide"] = true; }
 @if (Model.Unread is not null) { <partial name="_Unread" /> return; }
 @{
     var overview = Model.Overview;
@@ -19,70 +19,73 @@
     string llmOption = llm is not null ? $"LLM: {IndexModel.ServiceName(llm)}" : "LLM (set it up below)";
     string typeOneOption = typeOne is not null ? $"Type 1 model: laya-mlx{(typeOne.Url is { } u ? $" at {u.AbsoluteUri.TrimEnd('/')}" : "")}" : "Type 1 model (set it up below)";
     bool llmSummarises = llm is null || llm.Kind.ServesNextcloud();
+    var stt = nextcloud is { TranscriptsOn: true, Transcription: { } on } ? on : mail?.Transcription;
+    string sttOption = stt is not null ? $"Transcription server: {stt.Model} at {stt.Url.AbsoluteUri.TrimEnd('/')}" : "Transcription server (set it up below)";
 }
 <form method="post" asp-page-handler="Apply" id="ai-form" data-models-url="@Url.Page("/Ai/Index", "Models")">
-<section class="panel">
+<section class="panel ai">
     <h1>AI services</h1>
     <partial name="_Messages" />
-    <p>What the stack uses AI for, and with which service. Set up an LLM, a Type 1 model and a transcription server below; each server keeps the settings it uses, and the mail server keeps both services, encrypted.</p>
+    <p class="hint">What the stack uses AI for, and with which service. Set up an LLM, a Type 1 model and a transcription server below; the mail server keeps them, encrypted, and Nextcloud keeps what it uses.</p>
     @if (mail?.HookUnreadable == true)
     {
-        <p class="error">The saved AI services were encrypted with a key this console no longer has, so they cannot be read. Enter them again below and apply.</p>
+        <p class="error">The saved AI services were encrypted with a key this console no longer has, so they cannot be read. Enter them again below and save.</p>
     }
 
-    <div class="ai-line">
-        <label><strong>Mail:</strong>
-            <select name="Form.Mail" id="mail-uses" aria-describedby="mail-now">
-                <option value="builtin" selected="@(Model.Form.Mail == "builtin")">The mail server's built-in spam filter only</option>
-                <option value="llm" selected="@(Model.Form.Mail == "llm")">@llmOption</option>
-                <option value="type1" selected="@(Model.Form.Mail == "type1")">@typeOneOption</option>
-            </select>
-        </label>
+    <div class="ai-choices">
+        <label for="mail-uses">Mail spam detection:</label>
+        <select name="Form.Mail" id="mail-uses" aria-describedby="mail-now">
+            <option value="builtin" selected="@(Model.Form.Mail == "builtin")">The mail server's built-in spam filter only</option>
+            <option value="llm" selected="@(Model.Form.Mail == "llm")">@llmOption</option>
+            <option value="type1" selected="@(Model.Form.Mail == "type1")">@typeOneOption</option>
+        </select>
         @if (mail is null)
         {
-            <p id="mail-now"><span class="chip conflict">Unreachable</span> @overview.Mail.Error!.Message</p>
+            <p id="mail-now" class="hint ai-note"><span class="chip conflict">Unreachable</span> @overview.Mail.Error!.Message</p>
         }
         else
         {
-            <p id="mail-now" class="hint">Now: @IndexModel.MailStatus(mail). @(mail.Licensed
+            <p id="mail-now" class="hint ai-note">Now: @IndexModel.MailStatus(mail). @(mail.Licensed
                 ? "Stalwart has an Enterprise licence, so it asks the chosen service itself, in its own AI stage."
                 : "The chosen service is asked through Nightware's classifier (Stalwart's own AI stage needs an Enterprise licence); mail it judges junk goes to Junk.") The built-in filter always runs as well.</p>
-            @if (mail.Licensed)
-            {
-                <label class="choice"><input asp-for="Form.Shadow" type="checkbox"> Shadow mode: log verdicts and add them as a header, without scoring them</label>
-            }
         }
-    </div>
 
-    <div class="ai-line">
-        <p><strong>Call recordings:</strong>
-            @if (nextcloud is null)
+        <label for="transcription-on">Call transcription:</label>
+        <select name="Form.TranscriptionOn" id="transcription-on" aria-describedby="transcription-now">
+            <option value="false" selected="@(!Model.Form.TranscriptionOn)">Off</option>
+            <option value="true" selected="@Model.Form.TranscriptionOn">@sttOption</option>
+        </select>
+        <p id="transcription-now" class="hint ai-note">@if (nextcloud is null)
             {
                 <span class="chip conflict">Unreachable</span> @overview.Groupware.Error!.Message
             }
-            else if (nextcloud.TranscriptsOn && nextcloud.Transcription is { } stt)
+            else if (nextcloud.TranscriptsOn && nextcloud.Transcription is { } now)
             {
-                <text>transcribed by @stt.Model at <code>@stt.Url</code></text>
+                <text>Now: Talk recordings are transcribed by @now.Model at @now.Url.</text>
             }
             else
             {
-                <text>not transcribed: set up a transcription server below.</text>
+                <text>Now: recordings are not transcribed.</text>
             }
         </p>
-    </div>
 
-    <div class="ai-line">
-        <label><strong>Call summaries:</strong>
-            <select name="Form.SummariesOn" aria-describedby="summaries-hint">
-                <option value="false" selected="@(!Model.Form.SummariesOn)">Off</option>
-                <option value="true" selected="@Model.Form.SummariesOn" disabled="@(!llmSummarises)">@llmOption</option>
-            </select>
-        </label>
-        <p id="summaries-hint" class="hint">Talk summarises a recording's transcript with the LLM; it needs an Ollama or OpenAI-compatible one, and transcripts.@if (overview.GroupwareDiffers) { <text> </text><strong>Nextcloud now summarises with a different service from this LLM; apply to use the LLM.</strong> }</p>
+        <label for="summaries-on">Call summaries:</label>
+        <select name="Form.SummariesOn" id="summaries-on" aria-describedby="summaries-hint">
+            <option value="false" selected="@(!Model.Form.SummariesOn)">Off</option>
+            <option value="true" selected="@Model.Form.SummariesOn" disabled="@(!llmSummarises)">@llmOption</option>
+        </select>
+        <p id="summaries-hint" class="hint ai-note">Talk summarises a recording's transcript with the LLM; it needs call transcription, and an Ollama or OpenAI-compatible LLM.@if (overview.GroupwareDiffers) { <text> </text><strong>Nextcloud now summarises with a different service from this LLM; save to use the LLM.</strong> }</p>
     </div>
+    @if (mail?.Licensed == true)
+    {
+        <label class="choice"><input asp-for="Form.Shadow" type="checkbox"> Shadow mode: Stalwart logs the AI verdicts and adds them as a header, without scoring them</label>
+    }
+
+    <button type="submit">Save</button>
+    <p class="hint">Saves everything on this page to the mail server and Nextcloud. Keys left empty keep the stored ones while a service's kind and URL stay the same; a local server usually needs none. Keys are stored encrypted and never shown.</p>
 </section>
 
-<section class="panel">
+<section class="panel ai">
     <h2>LLM</h2>
     <p class="hint">A chat model: Ollama, an OpenAI-compatible server, Anthropic or Google Gemini.@(mail?.LlmHasKey == true ? " An API key is stored." : "")</p>
     <label>Kind
@@ -121,12 +124,16 @@
     <label>API key
         <input type="password" name="llmApiKey" autocomplete="off" spellcheck="false">
     </label>
+    <div class="ai-test">
+        <button type="submit" asp-page-handler="Test" name="slot" value="llm" formnovalidate class="secondary" data-test="llm">Test the LLM</button>
+        <p id="llm-test" class="hint" role="status">@(Model.Tested is ("llm", var llmMessage) ? llmMessage : "")</p>
+    </div>
     <label>When it classifies mail, refuse phishing and malware at this confidence or more
         <input asp-for="Form.LlmRejectAbove" inputmode="decimal" autocomplete="off" placeholder="@SpamHookConfig.SuggestedRejectAbove.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" aria-describedby="reject-hint">
     </label>
 </section>
 
-<section class="panel">
+<section class="panel ai">
     <h2>Type 1 model</h2>
     <p class="hint">A typed-decision model behind TypeSafe's Jev API: the laya-mlx bridge, e.g. <code>http://host.docker.internal:8766</code>. It serves one model and needs no model name. Mail only.@(mail?.TypeOneHasKey == true ? " An API key is stored." : "")</p>
     <label>Base URL, as the containers reach it
@@ -136,15 +143,19 @@
     <label>API key (if the bridge asks for one)
         <input type="password" name="typeOneApiKey" autocomplete="off" spellcheck="false">
     </label>
+    <div class="ai-test">
+        <button type="submit" asp-page-handler="Test" name="slot" value="type1" formnovalidate class="secondary" data-test="type1">Test the Type 1 model</button>
+        <p id="type1-test" class="hint" role="status">@(Model.Tested is ("type1", var typeOneMessage) ? typeOneMessage : "")</p>
+    </div>
     <label>When it classifies mail, refuse phishing and malware at this confidence or more
         <input asp-for="Form.TypeOneRejectAbove" inputmode="decimal" autocomplete="off" placeholder="@SpamHookConfig.SuggestedRejectAbove.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" aria-describedby="reject-hint">
     </label>
     <p id="reject-hint" class="hint">Empty (the default) only files phishing and malware into Junk; between 0.5 and 1 bounces it to the sender. Most models report confidence that is not a real probability, so set this only for a model whose confidence you have checked. Senders whose domain passes DMARC are never bounced. Each service keeps its own.</p>
 </section>
 
-<section class="panel">
+<section class="panel ai">
     <h2>Transcription server</h2>
-    <p class="hint">An OpenAI-compatible audio server such as Whisper or speaches. It is sent each recording as Talk stored it (webm or Ogg); Ollama's audio models do not take those. Leave the URL and model empty to stop transcribing.</p>
+    <p class="hint">An OpenAI-compatible audio server such as Whisper or speaches, used when Call transcription is on. It is sent each recording as Talk stored it (webm or Ogg); Ollama's audio models do not take those.@(mail?.TranscriptionHasKey == true ? " An API key is stored." : "")</p>
     <label>Server URL
         <input asp-for="Form.TranscriptionUrl" type="url" autocomplete="off" spellcheck="false" placeholder="http://speaches:8000/v1">
     </label>
@@ -156,10 +167,6 @@
     </label>
 </section>
 
-<section class="panel">
-    <button type="submit">Apply to both servers</button>
-    <p class="hint">Keys left empty keep the stored ones while a service's kind and URL stay the same; a local server usually needs none. Keys are stored encrypted and never shown.</p>
-</section>
 </form>
 
 <section class="panel">

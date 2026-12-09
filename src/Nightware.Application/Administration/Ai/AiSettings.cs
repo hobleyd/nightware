@@ -25,6 +25,11 @@ public sealed record MailAiView(bool Licensed, MailAiMode Mode)
     /// <summary>The service mail is set to use.</summary>
     public MailClassifier Mail { get; init; } = MailClassifier.BuiltIn;
 
+    /// <summary>The transcription server as kept (Nextcloud may not be using it now).</summary>
+    public AiTranscription? Transcription { get; init; }
+
+    public bool TranscriptionHasKey { get; init; }
+
     public MailAiScoring Scoring { get; init; } = MailAiScoring.Automatic;
 
     /// <summary>The services' settings are there but do not open (the console's key ring changed): enter them and apply again.</summary>
@@ -108,6 +113,8 @@ public sealed class GetAiSettings(IAdminActor actor, IMailAi mail, IGroupwareAi 
                 TypeOneHasKey = services.TypeOne?.ApiKey is not null,
                 TypeOneRejectAbove = services.TypeOne?.RejectAbove,
                 Mail = services.Mail,
+                Transcription = services.Transcription?.Server,
+                TranscriptionHasKey = services.Transcription?.ApiKey is not null,
             };
         }
 
@@ -151,6 +158,9 @@ public sealed record AiSettingsInput
 
     /// <summary>Nextcloud summarises transcripts with the LLM.</summary>
     public bool SummariesOn { get; init; }
+
+    /// <summary>Nextcloud transcribes recordings with the transcription server; null: whenever one is given.</summary>
+    public bool? TranscriptionOn { get; init; }
 
     public string? TranscriptionUrl { get; init; }
 
@@ -208,7 +218,14 @@ public sealed class ApplyAiSettings(
         AiServicesConfig services = new(
             Slot(v.Llm, input.LlmApiKey, input.LlmRejectAbove, stored?.Llm),
             Slot(v.TypeOne, input.TypeOneApiKey, input.TypeOneRejectAbove, stored?.TypeOne),
-            input.Mail);
+            input.Mail)
+        {
+            Transcription = v.Transcription is { } stt
+                ? new AiTranscriptionSlot(stt, !Blank(input.TranscriptionApiKey)
+                    ? input.TranscriptionApiKey!.Trim()
+                    : stored?.Transcription is { } kept && SameUrl(kept.Server.Url, stt.Url) ? kept.ApiKey : null)
+                : null,
+        };
 
         (Result mailResult, MailAiMode mode, MailAiProbe? probe) = await ApplyMailAsync(input, services, mailState, cancellationToken).ConfigureAwait(false);
         Result groupwareResult = await ApplyGroupwareAsync(input, v, services, groupwareState, cancellationToken).ConfigureAwait(false);
@@ -224,8 +241,8 @@ public sealed class ApplyAiSettings(
                 ["typeOne"] = v.TypeOne?.Url?.AbsoluteUri,
                 ["mailUses"] = input.Mail.ToString(),
                 ["mail"] = mode.ToString(),
-                ["transcription"] = v.Transcription?.Url.AbsoluteUri,
-                ["summaries"] = (v.Transcription is not null && input.SummariesOn).ToString(),
+                ["transcription"] = v.TranscriptionOn ? v.Transcription?.Url.AbsoluteUri : null,
+                ["summaries"] = (v.TranscriptionOn && input.SummariesOn).ToString(),
             },
         });
         return new AiApplyOutcome(mailResult, groupwareResult, mode) { Probe = probe, JunkFiling = filing };
@@ -314,21 +331,21 @@ public sealed class ApplyAiSettings(
             return Result.Failure(state.Error);
         }
 
-        if (v.Transcription is not { } transcription)
+        if (!v.TranscriptionOn || services.Transcription is not { } stt)
         {
             return await groupware.TurnOffAsync(cancellationToken).ConfigureAwait(false);
         }
 
         GroupwareAiState current = state.Value;
+        AiTranscription transcription = stt.Server;
         bool summaries = input.SummariesOn && services.Llm is { } llm && llm.Endpoint.Kind.ServesNextcloud();
         Uri serviceUrl = summaries ? services.Llm!.Endpoint.Kind.OpenAiBase(services.Llm.Endpoint.Url)! : transcription.Url;
 
-        // Without summaries Nextcloud's service URL is the transcription server's, and so is its key.
-        string? knownKey = summaries ? services.Llm!.ApiKey : (Blank(input.TranscriptionApiKey) ? null : input.TranscriptionApiKey!.Trim());
+        // Without summaries Nextcloud's service URL is the transcription server's, and so is its key. A key the
+        // console keeps is given again; one it does not know is kept by Nextcloud for the same URL, cleared otherwise.
+        string? knownKey = summaries ? services.Llm!.ApiKey : stt.ApiKey;
         string? key = knownKey ?? (SameUrl(current.ServiceUrl, serviceUrl) ? null : string.Empty);
-        string? transcriptionKey = !Blank(input.TranscriptionApiKey)
-            ? input.TranscriptionApiKey!.Trim()
-            : SameUrl(current.Transcription?.Url, transcription.Url) ? null : string.Empty;
+        string? transcriptionKey = stt.ApiKey ?? (SameUrl(current.Transcription?.Url, transcription.Url) ? null : string.Empty);
 
         return await groupware.ApplyAsync(
             new GroupwareAiChange(serviceUrl, summaries ? services.Llm!.Endpoint.Model : null, key, transcription, transcriptionKey),
@@ -410,6 +427,12 @@ public sealed class ApplyAiSettings(
             transcription = new AiTranscription(sttUrl!, input.TranscriptionModel!.Trim());
         }
 
+        bool transcriptionOn = input.TranscriptionOn ?? transcription is not null;
+        if (transcriptionOn && transcription is null)
+        {
+            return Error.Validation("Call transcription is on: set up the transcription server below, or turn it off.", "transcriptionOn");
+        }
+
         if (input.SummariesOn)
         {
             if (llm is null)
@@ -422,13 +445,13 @@ public sealed class ApplyAiSettings(
                 return Error.Validation($"Nextcloud summarises with an OpenAI-compatible chat model; {llm.Kind.Name()} cannot be used for summaries.", "summariesOn");
             }
 
-            if (transcription is null)
+            if (!transcriptionOn)
             {
-                return Error.Validation("Talk summarises a recording's transcript: configure transcription to turn summaries on.", "summariesOn");
+                return Error.Validation("Talk summarises a recording's transcript: turn call transcription on to turn summaries on.", "summariesOn");
             }
         }
 
-        return new Validated(llm, typeOne, transcription);
+        return new Validated(llm, typeOne, transcription, transcriptionOn);
     }
 
     private static Result<Uri?> ServiceUrl(string? text, AiProviderKind kind, string target)
@@ -453,5 +476,5 @@ public sealed class ApplyAiSettings(
 
     private static bool Blank(string? value) => string.IsNullOrWhiteSpace(value);
 
-    internal sealed record Validated(AiEndpoint? Llm, AiEndpoint? TypeOne, AiTranscription? Transcription);
+    internal sealed record Validated(AiEndpoint? Llm, AiEndpoint? TypeOne, AiTranscription? Transcription, bool TranscriptionOn);
 }

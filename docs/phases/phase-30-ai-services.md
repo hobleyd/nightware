@@ -44,6 +44,7 @@ the console's Nextcloud credential.
 | Phishing list read in the background and shared, mailboxes batched 8 to a request | 1.99.5 |
 | AI page: service, Mail and Call recordings as equal parts; Mail says what reads mail; model list from the service; laya-mlx without a model | 1.100.0 |
 | An LLM and a Type 1 model kept together, Mail choosing one, Call summaries choosing the LLM; both sealed in a switched-off hook | 1.101.0 |
+| AI page full width, three aligned choices (Mail spam detection, Call transcription, Call summaries), Save in the status block, Test buttons; transcription server kept when off | 1.102.0 |
 
 ## Verified on the dev stack (2026-12-08)
 - The hook as `StalwartMailAi` writes it is accepted; Stalwart calls it from a

@@ -210,6 +210,28 @@ public sealed class AiSettingsTests
     }
 
     [Fact]
+    public async Task Transcription_off_keeps_the_server_and_its_key_for_turning_it_on_again()
+    {
+        await Apply.ExecuteAsync(Input() with { SummariesOn = false, TranscriptionOn = false, TranscriptionApiKey = "stt" }, Ct);
+        await _groupware.Received(1).TurnOffAsync(Ct);
+        AiServicesConfig kept = Stored(Hook());
+        kept.Transcription!.Server.ShouldBe(Speaches);
+        kept.Transcription.ApiKey.ShouldBe("stt");
+
+        Keeps(kept, MailAiMode.Hook);
+        await Apply.ExecuteAsync(Input() with { SummariesOn = false, TranscriptionOn = true }, Ct);
+        await _groupware.Received(1).ApplyAsync(Arg.Is<GroupwareAiChange>(c => c.TranscriptionApiKey == "stt" && c.ApiKey == "stt"), Ct);
+    }
+
+    [Fact]
+    public void Transcription_on_needs_a_server_and_summaries_need_transcription_on()
+    {
+        ApplyAiSettings.Validate(new AiSettingsInput { TranscriptionOn = true }).Error!.Target.ShouldBe("transcriptionOn");
+        ApplyAiSettings.Validate(Input() with { TranscriptionOn = false }).Error!.Target.ShouldBe("summariesOn");
+        ApplyAiSettings.Validate(Input() with { TranscriptionOn = false, SummariesOn = false }).IsSuccess.ShouldBeTrue();
+    }
+
+    [Fact]
     public async Task One_backend_failing_leaves_the_other_applied()
     {
         _groupware.GetAsync(Ct).Returns(Error.BackendUnavailable("Nextcloud is unreachable."));

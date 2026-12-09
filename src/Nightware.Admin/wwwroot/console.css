@@ -254,3 +254,16 @@ ol.history time { color: var(--muted); font-variant-numeric: tabular-nums; }
 details.more > summary h2 { display: inline; margin: 0; }
 h1 .status { font-size: 0.45em; vertical-align: middle; margin-left: 0.5em; }
 .attention td .detail { display: block; }
+
+/* The AI services page (Pages/Ai): full width, and its three choices as a label column beside a drop-down column. */
+.panel.ai p.hint, .panel.ai ul.hint { max-width: none; }
+.ai-choices { display: grid; grid-template-columns: max-content minmax(0, 36rem); gap: 6px 16px; align-items: center; margin: 12px 0; }
+.ai-choices > label { font-weight: 600; margin: 0; }
+.ai-choices > select { margin: 0; }
+.ai-choices > .ai-note { grid-column: 2; margin: 0 0 12px; }
+.ai-test { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.ai-test > p { margin: 0; }
+@media (max-width: 640px) {
+  .ai-choices { grid-template-columns: minmax(0, 1fr); }
+  .ai-choices > .ai-note { grid-column: 1; }
+}

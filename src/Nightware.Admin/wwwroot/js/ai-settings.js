@@ -95,6 +95,37 @@
     }, typeOneStatus);
   }
 
+  // Test: the service as entered classifies a sample phishing message; the answer is shown beside the button.
+  Array.prototype.forEach.call(form.querySelectorAll("[data-test]"), function (button) {
+    button.addEventListener("click", function (event) {
+      event.preventDefault();
+      var slot = button.getAttribute("data-test");
+      var status = document.getElementById(slot + "-test");
+      var data = new FormData(form);
+      data.set("slot", slot);
+      status.textContent = "Testing…";
+      button.disabled = true;
+      fetch(button.getAttribute("formaction") || form.getAttribute("data-models-url").replace("Models", "Test"), {
+        method: "POST",
+        body: data,
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      })
+        .then(function (response) {
+          return response.json();
+        })
+        .then(function (answer) {
+          status.textContent = answer.message || "No answer.";
+        })
+        .catch(function () {
+          status.textContent = "The console could not run the test.";
+        })
+        .finally(function () {
+          button.disabled = false;
+        });
+    });
+  });
+
   llmKind.addEventListener("change", askLlm);
   llmUrl.addEventListener("change", askLlm);
   if (llmKey) {

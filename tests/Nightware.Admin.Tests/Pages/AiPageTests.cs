@@ -31,6 +31,7 @@ public sealed class AiPageTests : IAsyncDisposable
         ["llmApiKey"] = "",
         ["Form.LlmRejectAbove"] = "0.9",
         ["Form.TypeOneUrl"] = "http://host.docker.internal:8766",
+        ["Form.TranscriptionOn"] = "true",
         ["Form.TranscriptionUrl"] = "http://speaches:8000/v1",
         ["Form.TranscriptionModel"] = "Systran/faster-whisper-small",
         ["Form.SummariesOn"] = "true",
@@ -80,13 +81,14 @@ public sealed class AiPageTests : IAsyncDisposable
 
         string html = await _host.ClientAs(ConsoleHost.GlobalAdmin).GetStringAsync("/ai", Ct);
 
-        html.ShouldContain("<strong>Mail:</strong>");
+        html.ShouldContain("<label for=\"mail-uses\">Mail spam detection:</label>");
         html.ShouldContain("<option value=\"type1\" selected=\"selected\">Type 1 model: laya-mlx at http://host.docker.internal:8766</option>");
         html.ShouldContain("<option value=\"llm\">LLM: Ollama gemma4:26b at http://host.docker.internal:11434</option>");
         html.ShouldContain("plus Type 1 model (laya-mlx) at http://host.docker.internal:8766 through Nightware&#x27;s classifier");
-        html.ShouldContain("<strong>Call recordings:</strong>");
+        html.ShouldContain("<label for=\"transcription-on\">Call transcription:</label>");
+        html.ShouldContain("<option value=\"true\" selected=\"selected\">Transcription server: Systran/faster-whisper-small at http://speaches:8000/v1</option>");
         html.ShouldContain("transcribed by Systran/faster-whisper-small");
-        html.ShouldContain("<strong>Call summaries:</strong>");
+        html.ShouldContain("<label for=\"summaries-on\">Call summaries:</label>");
         html.ShouldContain("An API key is stored.");
         html.ShouldContain("value=\"0.97\"");
         html.ShouldNotContain("name=\"llmApiKey\" value");
@@ -278,5 +280,63 @@ public sealed class AiPageTests : IAsyncDisposable
     {
         IndexModel.ServiceName(Laya with { Url = new Uri("http://host.docker.internal:8766/") }).ShouldBe("Type 1 model (laya-mlx) at http://host.docker.internal:8766");
         IndexModel.AllowOwnScript("default-src 'none'; style-src 'self'").ShouldBe("default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'");
+    }
+
+    [Fact]
+    public async Task The_page_is_full_width_and_saves_from_the_bottom_of_the_status_block()
+    {
+        string html = await _host.ClientAs(ConsoleHost.GlobalAdmin).GetStringAsync("/ai", Ct);
+
+        html.ShouldContain("<main id=\"main\" class=\"wide\">");
+        int save = html.IndexOf("<button type=\"submit\">Save</button>", StringComparison.Ordinal);
+        save.ShouldBeGreaterThan(html.IndexOf("Call summaries:", StringComparison.Ordinal));
+        save.ShouldBeLessThan(html.IndexOf("<h2>LLM</h2>", StringComparison.Ordinal));
+        html.ShouldNotContain("Apply to both servers");
+        html.ShouldContain("Test the LLM");
+        html.ShouldContain("Test the Type 1 model");
+    }
+
+    [Fact]
+    public async Task Testing_a_service_says_what_it_made_of_the_sample_for_the_script_and_without_it()
+    {
+        _host.Classifier.ClassifyAsync(default!, default!, Ct).ReturnsForAnyArgs(new MessageVerdict(SpamCategories.Phishing, 0.99));
+        HttpClient client = _host.ClientAs(ConsoleHost.GlobalAdmin);
+
+        using HttpResponseMessage page = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Test", new Dictionary<string, string>(Fields) { ["slot"] = "llm" });
+        (await page.Content.ReadAsStringAsync(Ct)).ShouldContain("Working: it called the sample phishing message phishing (0.99)");
+
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        using HttpResponseMessage json = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Test", new Dictionary<string, string>(Fields) { ["slot"] = "type1" });
+        string answer = await json.Content.ReadAsStringAsync(Ct);
+        answer.ShouldContain("\"ok\":true");
+        await _host.Classifier.Received().ClassifyAsync(Arg.Is<SpamHookConfig>(c => c.Kind == AiProviderKind.TypeSafe && c.Url == new Uri("http://host.docker.internal:8766")), Arg.Any<InboundMessage>(), Arg.Any<CancellationToken>());
+
+        _host.Classifier.ClassifyAsync(default!, default!, Ct).ReturnsForAnyArgs(Error.BackendUnavailable("The AI service is unreachable."));
+        using HttpResponseMessage down = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Test", new Dictionary<string, string>(Fields) { ["slot"] = "llm" });
+        (await down.Content.ReadAsStringAsync(Ct)).ShouldBe("""{"ok":false,"message":"Not working: The AI service is unreachable."}""");
+    }
+
+    [Fact]
+    public void A_test_that_misses_the_phishing_says_the_service_may_not_suit()
+    {
+        IndexModel.TestMessage(new AiServiceTest("legitimate", 0.8, TimeSpan.FromSeconds(2.34))).ShouldBe(
+            "It answered in 2.3 s, but called the sample phishing message legitimate (0.80): it may not suit spam detection.");
+        IndexModel.TestMessage(new AiServiceTest("malware", 0.9, TimeSpan.FromSeconds(12.6))).ShouldBe(
+            "Working: it called the sample phishing message malware (0.90) in 13 s.");
+    }
+
+    [Fact]
+    public async Task Turning_transcription_off_turns_nextcloud_off_but_keeps_the_server()
+    {
+        Writable();
+        HttpClient client = _host.ClientAs(ConsoleHost.GlobalAdmin);
+
+        using HttpResponseMessage done = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Apply",
+            new Dictionary<string, string>(Fields) { ["Form.TranscriptionOn"] = "false", ["Form.SummariesOn"] = "false" });
+
+        done.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        await _host.GroupwareAi.Received(1).TurnOffAsync(Arg.Any<CancellationToken>());
+        MailAiHook hook = (MailAiHook)_host.MailAi.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IMailAi.UseHookAsync)).GetArguments()[0]!;
+        AiServicesConfig.Unseal(_host.Services.GetRequiredService<ISecretSealer>(), hook.SealedConfig)!.Transcription!.Server.Model.ShouldBe("Systran/faster-whisper-small");
     }
 }

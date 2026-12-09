@@ -20,13 +20,53 @@ namespace Nightware.Admin.Pages.Ai;
 /// (<c>js/ai-settings.js</c>: the model list and fields that depend on the kind); without it, "Find models" reloads the
 /// page with the list.
 /// </summary>
-public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, ApplyAiSettings applySettings, ListAiModels listModels, IOptions<SecurityHeadersOptions> headers)
+public sealed class IndexModel(
+    IAdminActor actor, GetAiSettings getSettings, ApplyAiSettings applySettings, ListAiModels listModels, TestAiService testService, IOptions<SecurityHeadersOptions> headers)
     : ConsolePageModel(actor)
 {
     public AiOverview Overview { get; private set; } = null!;
 
     /// <summary>The models the service listed, when the page was reloaded to find them; empty otherwise.</summary>
     public IReadOnlyList<string> Models { get; private set; } = [];
+
+    /// <summary>A test's outcome in words, when the page was reloaded to test a service (<c>llm</c> or <c>type1</c>).</summary>
+    public (string Slot, string Message)? Tested { get; private set; }
+
+    /// <summary>
+    /// Tests the LLM or the Type 1 model as entered: it classifies a sample phishing message as the spam hook would. Asked
+    /// by the page's script (<c>Accept: application/json</c>) or by the Test button without it (the page again).
+    /// </summary>
+    public async Task<IActionResult> OnPostTestAsync(string? slot, string? llmApiKey, string? typeOneApiKey, CancellationToken cancellationToken)
+    {
+        bool typeOne = slot == "type1";
+        Result<AiServiceTest> tested = typeOne
+            ? await testService.ExecuteAsync(AiProviderKind.TypeSafe.Key(), Form.TypeOneUrl, null, typeOneApiKey, cancellationToken)
+            : await testService.ExecuteAsync(Form.LlmKind, Form.LlmUrl, Form.LlmModel, llmApiKey, cancellationToken);
+        if (!tested.IsSuccess && tested.Error.Kind == ErrorKind.Forbidden)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden);
+        }
+
+        string message = tested.IsSuccess ? TestMessage(tested.Value) : $"Not working: {tested.Error.Message}";
+        if (Request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase))
+        {
+            return new JsonResult(new { ok = tested.IsSuccess && tested.Value.Recognised, message });
+        }
+
+        Tested = (typeOne ? "type1" : "llm", message);
+        return await RenderAsync(cancellationToken);
+    }
+
+    /// <summary>A test's outcome in words: what the service said about the phishing sample, and how fast.</summary>
+    public static string TestMessage(AiServiceTest test)
+    {
+        ArgumentNullException.ThrowIfNull(test);
+        string took = test.Took.TotalSeconds.ToString(test.Took.TotalSeconds < 10 ? "0.0" : "0", CultureInfo.InvariantCulture);
+        string said = string.Create(CultureInfo.InvariantCulture, $"{test.Category.Replace('_', ' ')} ({test.Confidence:0.00})");
+        return test.Recognised
+            ? $"Working: it called the sample phishing message {said} in {took} s."
+            : $"It answered in {took} s, but called the sample phishing message {said}: it may not suit spam detection.";
+    }
 
     public override void OnPageHandlerExecuting(PageHandlerExecutingContext context)
     {
@@ -145,6 +185,7 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
             Mail = AiForm.ParseMail(Form.Mail),
             Scoring = Form.Shadow ? MailAiScoring.Shadow : MailAiScoring.Automatic,
             SummariesOn = Form.SummariesOn,
+            TranscriptionOn = Form.TranscriptionOn,
             TranscriptionUrl = Form.TranscriptionUrl,
             TranscriptionModel = Form.TranscriptionModel,
             TranscriptionApiKey = transcriptionApiKey,
@@ -298,6 +339,8 @@ public sealed class AiForm
 
     public bool SummariesOn { get; set; }
 
+    public bool TranscriptionOn { get; set; }
+
     public string? TranscriptionUrl { get; set; }
 
     public string? TranscriptionModel { get; set; }
@@ -336,12 +379,18 @@ public sealed class AiForm
             form.TypeOneRejectAbove = mail.TypeOneRejectAbove?.ToString("0.##", CultureInfo.InvariantCulture);
             form.Mail = MailKey(mail.Mail);
             form.Shadow = mail.Scoring == MailAiScoring.Shadow;
+            if (mail.Transcription is { } kept)
+            {
+                form.TranscriptionUrl = kept.Url.AbsoluteUri.TrimEnd('/');
+                form.TranscriptionModel = kept.Model;
+            }
         }
 
         if (overview.Groupware.IsSuccess)
         {
             GroupwareAiState nextcloud = overview.Groupware.Value;
             form.SummariesOn = nextcloud.SummariesOn;
+            form.TranscriptionOn = nextcloud.TranscriptsOn;
             if (nextcloud.TranscriptsOn && nextcloud.Transcription is { } transcription)
             {
                 form.TranscriptionUrl = transcription.Url.AbsoluteUri.TrimEnd('/');

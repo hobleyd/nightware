@@ -17,6 +17,9 @@ public enum MailClassifier
 /// <param name="RejectAbove">Per service: a threshold set for one model means nothing for another (ADR 0010 D3).</param>
 public sealed record AiServiceSlot(AiEndpoint Endpoint, string? ApiKey, double? RejectAbove);
 
+/// <summary>The transcription server as kept, so turning transcription off does not lose it.</summary>
+public sealed record AiTranscriptionSlot(AiTranscription Server, string? ApiKey);
+
 /// <summary>
 /// Both AI services the stack can use and which one classifies mail (ADR 0010 D4, amended 2026-12-09): an LLM (Ollama,
 /// OpenAI-compatible, Anthropic, Gemini) and a Type 1 model (laya-mlx behind TypeSafe's Jev API), either or both. It is
@@ -28,8 +31,11 @@ public sealed record AiServicesConfig(AiServiceSlot? Llm, AiServiceSlot? TypeOne
 {
     public static AiServicesConfig Empty { get; } = new(null, null, MailClassifier.BuiltIn);
 
+    /// <summary>The transcription server, kept whether Nextcloud transcribes with it now or not.</summary>
+    public AiTranscriptionSlot? Transcription { get; init; }
+
     /// <summary>Whether there is anything to keep.</summary>
-    public bool IsEmpty => Llm is null && TypeOne is null;
+    public bool IsEmpty => Llm is null && TypeOne is null && Transcription is null;
 
     /// <summary>The service mail is classified with, or null for the built-in filter alone.</summary>
     public AiServiceSlot? MailService => Mail switch
@@ -53,7 +59,10 @@ public sealed record AiServicesConfig(AiServiceSlot? Llm, AiServiceSlot? TypeOne
             MailClassifier.Llm => "llm",
             MailClassifier.TypeOne => "type1",
             _ => "builtin",
-        });
+        })
+        {
+            Transcription = Transcription is { } t ? new TranscriptionWire(t.Server.Url.AbsoluteUri, t.Server.Model, t.ApiKey) : null,
+        };
         return sealer.Seal(SpamHookConfig.SealPurpose, JsonSerializer.Serialize(wire, AiServicesJson.Default.Wire));
     }
 
@@ -84,7 +93,11 @@ public sealed record AiServicesConfig(AiServiceSlot? Llm, AiServiceSlot? TypeOne
                     "type1" when typeOne is not null => MailClassifier.TypeOne,
                     _ => MailClassifier.BuiltIn,
                 };
-                return new AiServicesConfig(llm, typeOne, mail);
+                AiTranscriptionSlot? transcription = wire.Transcription is { } t
+                    && Uri.TryCreate(t.Url, UriKind.Absolute, out Uri? sttUrl) && !string.IsNullOrWhiteSpace(t.Model)
+                    ? new AiTranscriptionSlot(new AiTranscription(sttUrl, t.Model), string.IsNullOrEmpty(t.ApiKey) ? null : t.ApiKey)
+                    : null;
+                return new AiServicesConfig(llm, typeOne, mail) { Transcription = transcription };
             }
         }
         catch (JsonException)
@@ -121,7 +134,12 @@ public sealed record AiServicesConfig(AiServiceSlot? Llm, AiServiceSlot? TypeOne
 
     internal sealed record SlotWire(string Kind, string? Url, string? Model, string? ApiKey, double? RejectAbove);
 
-    internal sealed record Wire(int Version, SlotWire? Llm, SlotWire? TypeOne, string Mail);
+    internal sealed record TranscriptionWire(string Url, string Model, string? ApiKey);
+
+    internal sealed record Wire(int Version, SlotWire? Llm, SlotWire? TypeOne, string Mail)
+    {
+        public TranscriptionWire? Transcription { get; init; }
+    }
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]

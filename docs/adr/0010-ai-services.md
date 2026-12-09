@@ -98,7 +98,12 @@ makes no call, and a 3,000-character header is stored intact) whenever it is not
 what classifies mail: on the built-in filter, and beside Stalwart's own AI
 stage when licensed. So the mail server keeps both services and the console
 still stores nothing. A hook sealed before this (one service) opens into its
-slot. "Forget" removes the hook, the model and Nextcloud's settings.
+slot. "Forget" removes the hook, the model and Nextcloud's settings. The
+transcription server is kept in the same sealed record, so **Call
+transcription** can be switched off and on without entering it again. Each of
+the LLM and the Type 1 model has a **Test** button: the service as entered
+classifies a plain phishing sample the way the hook would, and the page shows
+its verdict and time.
 
 ### D2 — Native when licensed, hook otherwise
 The page reads `x:Enterprise`. Licensed: it writes `x:AiModel` + `x:SpamAi`
