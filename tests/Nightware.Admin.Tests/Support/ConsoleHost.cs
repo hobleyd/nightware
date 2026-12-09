@@ -206,6 +206,8 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
 
     public Nightware.Application.Administration.Ai.ISenderAuthenticator Authenticator { get; } = Substitute.For<Nightware.Application.Administration.Ai.ISenderAuthenticator>();
 
+    public Nightware.Application.Administration.Ai.IAiModelCatalog ModelCatalog { get; } = Substitute.For<Nightware.Application.Administration.Ai.IAiModelCatalog>();
+
     /// <summary><c>Admin:PublicHost</c>; unset unless a test sets it before the first client.</summary>
     public string? PublicHost { get; set; }
 
@@ -319,6 +321,8 @@ public sealed partial class ConsoleHost : WebApplicationFactory<Program>
             services.RemoveAll<Nightware.Application.Administration.Ai.ISenderAuthenticator>();
             services.RemoveAll<Nightware.Application.Administration.Phishing.IReportedThreats>();
             services.RemoveAll<Nightware.Application.Administration.Phishing.IBlockedSenders>();
+            services.RemoveAll<Nightware.Application.Administration.Ai.IAiModelCatalog>();
+            services.AddSingleton(ModelCatalog);
             services.AddSingleton(BlockedSenders);
             services.AddSingleton(MailAi).AddSingleton(GroupwareAi).AddSingleton(JunkFiling).AddSingleton(Classifier).AddSingleton(Authenticator).AddSingleton(ReportedThreats);
             services.RemoveAll<IGrafanaStatus>();

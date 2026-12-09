@@ -46,7 +46,8 @@ public sealed class AiPageTests : IAsyncDisposable
         string html = await _host.ClientAs(ConsoleHost.GlobalAdmin).GetStringAsync("/ai", Ct);
         html.ShouldContain("<h1>AI services</h1>");
         html.ShouldContain("href=\"/ai\"");
-        html.ShouldContain("no Enterprise licence");
+        html.ShouldContain("needs an Enterprise licence");
+        html.ShouldContain("The mail server&#x27;s built-in spam filter only");
     }
 
     [Fact]
@@ -66,9 +67,9 @@ public sealed class AiPageTests : IAsyncDisposable
 
         string html = await _host.ClientAs(ConsoleHost.GlobalAdmin).GetStringAsync("/ai", Ct);
 
-        html.ShouldContain("Stalwart AI stage");
+        html.ShouldContain("Stalwart&#x27;s own AI stage");
         html.ShouldContain("claude-haiku-5-5");
-        html.ShouldContain("key set");
+        html.ShouldContain("API key stored");
         html.ShouldContain("Systran/faster-whisper-small");
         html.ShouldContain("Shadow mode");
         html.ShouldNotContain("name=\"apiKey\" value");
@@ -168,5 +169,106 @@ public sealed class AiPageTests : IAsyncDisposable
     {
         new AiForm().RejectAbove.ShouldBeNull();
         AiForm.From(new AiOverview(new MailAiView(false, MailAiMode.Off), new GroupwareAiState(false))).RejectAbove.ShouldBeNull();
+    }
+
+    [Fact]
+    public async Task The_page_runs_its_own_script_only_and_lays_out_service_mail_and_recordings_as_equals()
+    {
+        using HttpResponseMessage page = await _host.ClientAs(ConsoleHost.GlobalAdmin).GetAsync("/ai", Ct);
+        string html = await page.Content.ReadAsStringAsync(Ct);
+
+        string policy = page.Headers.GetValues("Content-Security-Policy").Single();
+        policy.ShouldContain("script-src 'self'");
+        policy.ShouldContain("connect-src 'self'");
+        policy.ShouldNotContain("unsafe-inline");
+        html.ShouldContain("src=\"/js/ai-settings.js");
+        html.IndexOf("<h2>AI service</h2>", StringComparison.Ordinal).ShouldBeLessThan(html.IndexOf("<h2>Mail</h2>", StringComparison.Ordinal));
+        html.IndexOf("<h2>Mail</h2>", StringComparison.Ordinal).ShouldBeLessThan(html.IndexOf("<h2>Call recordings (Nextcloud)</h2>", StringComparison.Ordinal));
+        html.ShouldContain("Classify inbound mail with");
+        html.ShouldContain("Not used yet");
+    }
+
+    [Fact]
+    public async Task Models_are_listed_for_the_script_as_json_and_without_it_as_a_list_on_the_page()
+    {
+        _host.ModelCatalog.ListAsync(AiProviderKind.Ollama, new Uri("http://host.docker.internal:11434"), null, Arg.Any<CancellationToken>())
+            .Returns(Result<IReadOnlyList<string>>.Success(["gemma4:26b", "qwen3.8:27b-mlx"]));
+        HttpClient client = _host.ClientAs(ConsoleHost.GlobalAdmin);
+        var fields = new Dictionary<string, string> { ["Form.Kind"] = "ollama", ["Form.Url"] = "http://host.docker.internal:11434", ["Form.Model"] = "llama-old" };
+
+        using HttpResponseMessage page = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Models", fields);
+        string html = await page.Content.ReadAsStringAsync(Ct);
+        html.ShouldContain("<select name=\"Form.Model\"");
+        html.ShouldContain("<option value=\"qwen3.8:27b-mlx\">");
+        html.ShouldContain("<option value=\"llama-old\" selected=\"selected\">");
+
+        client.DefaultRequestHeaders.Accept.ParseAdd("application/json");
+        using HttpResponseMessage json = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Models", fields);
+        (await json.Content.ReadAsStringAsync(Ct)).ShouldBe("""{"models":["gemma4:26b","qwen3.8:27b-mlx"]}""");
+
+        _host.ModelCatalog.ListAsync(default, default, default, Ct).ReturnsForAnyArgs(Error.Validation("The console cannot reach it.", "url"));
+        using HttpResponseMessage failed = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Models", fields);
+        (await failed.Content.ReadAsStringAsync(Ct)).ShouldBe("""{"error":"The console cannot reach it."}""");
+    }
+
+    [Fact]
+    public async Task Entity_admins_cannot_ask_for_models()
+    {
+        HttpClient client = _host.ClientAs(ConsoleHost.EntityAdmin);
+        using HttpResponseMessage page = await client.GetAsync("/ai", Ct);
+        page.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        await _host.ModelCatalog.DidNotReceiveWithAnyArgs().ListAsync(default, default, default, Ct);
+    }
+
+    [Fact]
+    public async Task Laya_mlx_hides_the_model_and_applies_without_one()
+    {
+        Writable();
+        HttpClient client = _host.ClientAs(ConsoleHost.GlobalAdmin);
+        var fields = new Dictionary<string, string>(Fields) { ["Form.Kind"] = "typesafe", ["Form.Url"] = "http://host.docker.internal:8766", ["Form.Model"] = "", ["Form.SummariesOn"] = "false" };
+
+        using HttpResponseMessage done = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Apply", fields);
+
+        done.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        await _host.MailAi.Received(1).UseHookAsync(Arg.Any<MailAiHook>(), Arg.Any<CancellationToken>());
+
+        _host.MailAi.GetAsync(Arg.Any<CancellationToken>()).Returns(new MailAiState(false, MailAiMode.Off));
+        using HttpResponseMessage failed = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Apply", new Dictionary<string, string>(fields) { ["Form.RejectAbove"] = "high" });
+        string html = await failed.Content.ReadAsStringAsync(Ct);
+        html.ShouldContain("<div id=\"model-row\" hidden=\"hidden\">");
+        html.ShouldContain("<p id=\"typesafe-note\" class=\"hint\">");
+    }
+
+    [Fact]
+    public async Task A_service_nothing_uses_is_said_not_to_be_saved()
+    {
+        Writable();
+        HttpClient client = _host.ClientAs(ConsoleHost.GlobalAdmin);
+
+        using HttpResponseMessage done = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Apply",
+            new Dictionary<string, string>(Fields) { ["Form.SpamOn"] = "false", ["Form.SummariesOn"] = "false" });
+
+        string after = await client.GetStringAsync(done.Headers.Location!.OriginalString, Ct);
+        after.ShouldContain("so it was not saved");
+        after.ShouldContain("built-in spam filter only");
+    }
+
+    [Theory]
+    [InlineData(MailAiMode.Off, false, "The mail server's built-in spam filter only")]
+    [InlineData(MailAiMode.Hook, false, "The mail server's built-in spam filter, plus Ollama gemma4:26b at http://host.docker.internal:11434 through Nightware's classifier")]
+    [InlineData(MailAiMode.Native, false, "The mail server's built-in spam filter, plus Ollama gemma4:26b at http://host.docker.internal:11434 through Stalwart's own AI stage")]
+    [InlineData(MailAiMode.Hook, true, "The mail server's built-in spam filter, plus an AI service whose settings this console can no longer read")]
+    public void The_mail_line_says_what_reads_inbound_mail(MailAiMode mode, bool unreadable, string expected) =>
+        IndexModel.MailStatus(new MailAiView(false, mode)
+        {
+            Endpoint = mode == MailAiMode.Off ? null : new AiEndpoint(AiProviderKind.Ollama, new Uri("http://host.docker.internal:11434"), "gemma4:26b"),
+            HookUnreadable = unreadable,
+        }).ShouldBe(expected);
+
+    [Fact]
+    public void Laya_mlx_is_named_without_a_model()
+    {
+        IndexModel.ServiceName(new AiEndpoint(AiProviderKind.TypeSafe, new Uri("http://host.docker.internal:8766/"), "")).ShouldBe("laya-mlx / TypeSafe at http://host.docker.internal:8766");
+        IndexModel.AllowOwnScript("default-src 'none'; style-src 'self'").ShouldBe("default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'");
     }
 }

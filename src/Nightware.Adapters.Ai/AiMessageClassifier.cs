@@ -236,9 +236,20 @@ internal sealed partial class AiMessageClassifier(HttpClient http, ILogger<AiMes
         return new MessageVerdict(choice, p);
     }
 
-    private static JsonObject JevRequest(string model, string facts) => new()
+    /// <summary>The Jev request; the model is named only when one was configured (the laya-mlx bridge serves one and needs none).</summary>
+    private static JsonObject JevRequest(string model, string facts)
     {
-        ["model"] = model,
+        JsonObject request = JevQuestions(facts);
+        if (!string.IsNullOrWhiteSpace(model))
+        {
+            request["model"] = model;
+        }
+
+        return request;
+    }
+
+    private static JsonObject JevQuestions(string facts) => new()
+    {
         ["state"] = facts,
         ["questions"] = new JsonObject
         {

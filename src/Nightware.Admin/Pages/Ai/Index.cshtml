@@ -1,5 +1,6 @@
 @page "/ai"
 @model Nightware.Admin.Pages.Ai.IndexModel
+@using Nightware.Admin.Pages.Ai
 @using Nightware.Application.Administration.Ai
 @using Nightware.Domain.Administration
 @{ ViewData["Title"] = "AI services"; }
@@ -8,61 +9,129 @@
     var overview = Model.Overview;
     var mail = overview.Mail.IsSuccess ? overview.Mail.Value : null;
     var nextcloud = overview.Groupware.IsSuccess ? overview.Groupware.Value : null;
+    bool laya = Model.Form.Kind == AiProviderKind.TypeSafe.Key();
+    var models = Model.Models.ToList();
+    if (!string.IsNullOrWhiteSpace(Model.Form.Model) && models.Count > 0 && !models.Contains(Model.Form.Model))
+    {
+        models.Insert(0, Model.Form.Model);
+    }
+    var usedBy = new List<string>();
+    if (mail is { Mode: not MailAiMode.Off }) { usedBy.Add("mail classification"); }
+    if (nextcloud is { SummariesOn: true }) { usedBy.Add("call summaries"); }
 }
+<form method="post" asp-page-handler="Apply" id="ai-form" data-models-url="@Url.Page("/Ai/Index", "Models")">
 <section class="panel">
     <h1>AI services</h1>
     <partial name="_Messages" />
-    <p>One AI service for the stack: the mail server uses it to classify inbound mail as spam or phishing, and Nextcloud to summarise call recordings. Each server keeps its own settings; this page reads them from both and writes both.</p>
+    <p>Set up one AI service, then choose what uses it: classifying inbound mail, and summarising call recordings. The servers that use it keep its settings; this page reads them back from both.</p>
 
-    <h2>Mail server</h2>
+    <h2>AI service</h2>
+    <p>@if (usedBy.Count > 0)
+        {
+            <span class="chip linked">In use</span> <text>for @string.Join(" and ", usedBy)@(overview.Service is { } svc ? $": {IndexModel.ServiceName(svc)}" : "")@(mail?.HasApiKey == true ? " · API key stored" : "")</text>
+        }
+        else
+        {
+            <span class="chip pending">Not used yet</span> <text>Choose it under Mail or Call recordings below; a service nothing uses is not saved.</text>
+        }
+    </p>
+    <label>Kind
+        <select asp-for="Form.Kind" aria-describedby="kind-hint">
+            @foreach (var kind in Model.Kinds)
+            {
+                <option value="@kind.Key()" selected="@(Model.Form.Kind == kind.Key())">@kind.Name()</option>
+            }
+        </select>
+    </label>
+    <ul id="kind-hint" class="hint">
+        <li><strong>Ollama</strong>: a local Ollama server, e.g. <code>http://host.docker.internal:11434</code>.</li>
+        <li><strong>OpenAI-compatible</strong>: OpenAI (<code>https://api.openai.com/v1</code>) or any server speaking its API; the URL includes <code>/v1</code>.</li>
+        <li><strong>Anthropic</strong>, <strong>Google Gemini</strong>: cloud services; leave the URL empty for the provider's own. Mail only: Nextcloud cannot summarise with them.</li>
+        <li><strong>laya-mlx / TypeSafe</strong>: the laya-mlx bridge, e.g. <code>http://host.docker.internal:8766</code>. It serves one model, so there is none to choose. Mail only.</li>
+    </ul>
+    <label>Base URL, as the containers reach it
+        <input asp-for="Form.Url" type="url" autocomplete="off" spellcheck="false" placeholder="http://host.docker.internal:11434">
+    </label>
+    <div id="model-row" hidden="@laya">
+        <label>Model
+            @if (models.Count > 0)
+            {
+                <select name="Form.Model" id="Form_Model">
+                    @foreach (var name in models)
+                    {
+                        <option value="@name" selected="@(name == Model.Form.Model)">@name</option>
+                    }
+                </select>
+            }
+            else
+            {
+                <input asp-for="Form.Model" autocomplete="off" spellcheck="false" placeholder="gemma4:26b">
+            }
+        </label>
+        <button type="submit" asp-page-handler="Models" formnovalidate class="secondary" id="find-models">Find models</button>
+    </div>
+    <p id="typesafe-note" class="hint" hidden="@(!laya)">laya-mlx serves one model and needs no model name.</p>
+    <p id="model-status" class="hint" role="status"></p>
+    <label>API key
+        <input type="password" name="apiKey" autocomplete="off" spellcheck="false" aria-describedby="key-hint">
+    </label>
+    <p id="key-hint" class="hint">Stored encrypted by each server and never shown. Leave empty to keep the current key while the kind and URL stay the same; a local server usually needs none.</p>
+</section>
+
+<section class="panel">
+    <h2>Mail</h2>
     @if (mail is null)
     {
         <p><span class="chip conflict">Unreachable</span> @overview.Mail.Error!.Message</p>
     }
     else
     {
-        <p>
-            @switch (mail.Mode)
-            {
-                case MailAiMode.Native:
-                    <span class="chip linked">Stalwart AI stage</span>
-                    break;
-                case MailAiMode.Hook:
-                    <span class="chip linked">Nightware classifier</span>
-                    break;
-                default:
-                    <span class="chip missing">Off</span>
-                    break;
-            }
-            @if (mail.Endpoint is { } endpoint)
-            {
-                <text> @endpoint.Kind.Name() · <code>@endpoint.Model</code>@if (endpoint.Url is { } url) { <text> at <code>@url</code></text> }@(mail.HasApiKey ? " · key set" : "")</text>
-            }
-        </p>
+        <p><strong>Now:</strong> @IndexModel.MailStatus(mail).</p>
         @if (mail.HookUnreadable)
         {
             <p class="error">The classifier's settings were sealed with a key this console no longer has. Apply the settings again.</p>
         }
-        <p class="hint">@(mail.Licensed
-            ? "Stalwart has an Enterprise licence, so it runs its own AI spam stage with this service."
-            : "Stalwart has no Enterprise licence, so Nightware classifies inbound mail itself (an MTA hook) and files what it judges junk into Junk through each mailbox's Nightware Sieve script. The console checks every mailbox again every quarter of an hour, so mailboxes created later join on their own.")</p>
     }
+    <fieldset>
+        <legend>Classify inbound mail with</legend>
+        <label class="choice"><input type="radio" name="Form.SpamOn" value="false" checked="@(!Model.Form.SpamOn)"> The mail server's built-in spam filter only</label>
+        <label class="choice"><input type="radio" name="Form.SpamOn" value="true" checked="@Model.Form.SpamOn"> The built-in filter and the AI service above</label>
+    </fieldset>
+    @if (mail is not null)
+    {
+        <p class="hint">@(mail.Licensed
+            ? "Stalwart has an Enterprise licence, so it asks the AI service itself, in its own AI stage."
+            : "Stalwart asks the AI service through Nightware's classifier (its own AI stage needs an Enterprise licence). Mail the service judges junk goes to Junk; the console keeps every mailbox set up for that, new ones included.")</p>
+    }
+    @if (mail?.Licensed == true)
+    {
+        <label class="choice"><input asp-for="Form.Shadow" type="checkbox"> Shadow mode: log verdicts and add them as a header, without scoring them</label>
+    }
+    else
+    {
+        <label>Refuse phishing and malware at this confidence or more
+            <input asp-for="Form.RejectAbove" inputmode="decimal" autocomplete="off" placeholder="@SpamHookConfig.SuggestedRejectAbove.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" aria-describedby="reject-hint">
+        </label>
+        <p id="reject-hint" class="hint">Empty (the default) only files them into Junk. Between 0.5 and 1 bounces them to the sender. Most models report confidence that is not a real probability (some answer 1.00 for everything), so set this only for a model whose confidence you have checked. Senders whose domain passes DMARC are never bounced.</p>
+    }
+</section>
 
-    <h2>Nextcloud</h2>
+<section class="panel">
+    <h2>Call recordings (Nextcloud)</h2>
     @if (nextcloud is null)
     {
         <p><span class="chip conflict">Unreachable</span> @overview.Groupware.Error!.Message</p>
     }
     else
     {
-        <p>
+        <p><strong>Now:</strong>
             @if (nextcloud.TranscriptsOn && nextcloud.Transcription is { } stt)
             {
                 <span class="chip linked">Transcripts</span> <text>@stt.Model at <code>@stt.Url</code></text>
             }
             else
             {
-                <span class="chip missing">Transcripts off</span>
+                <span class="chip missing">No transcripts</span>
             }
             @if (nextcloud.SummariesOn && nextcloud.SummaryModel is { } summary)
             {
@@ -71,76 +140,31 @@
         </p>
         @if (overview.GroupwareDiffers)
         {
-            <p class="error">Nextcloud summarises with a different service from the mail server's. Apply the settings to use the one below for both.</p>
+            <p class="error">Nextcloud summarises with a different service from the mail server's. Apply the settings to use the AI service above for both.</p>
         }
     }
+    <label>Transcription server (OpenAI-compatible audio)
+        <input asp-for="Form.TranscriptionUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1" aria-describedby="stt-hint">
+    </label>
+    <label>Transcription model
+        <input asp-for="Form.TranscriptionModel" autocomplete="off" spellcheck="false" placeholder="whisper-1">
+    </label>
+    <label>Transcription API key
+        <input type="password" name="transcriptionApiKey" autocomplete="off" spellcheck="false">
+    </label>
+    <p id="stt-hint" class="hint">It is sent each recording as Talk stored it (webm or Ogg): OpenAI and Whisper servers such as speaches take those, Ollama's audio models do not. Leave both empty to turn transcripts off.</p>
+    <label class="choice"><input asp-for="Form.SummariesOn" type="checkbox"> Summarise transcripts with the AI service above (Ollama or OpenAI-compatible)</label>
 </section>
 
 <section class="panel">
-    <h2>Settings</h2>
-    <form method="post" asp-page-handler="Apply">
-        <fieldset>
-            <legend>AI service</legend>
-            <label>Kind
-                <select asp-for="Form.Kind" aria-describedby="kind-hint">
-                    @foreach (var kind in Model.Kinds)
-                    {
-                        <option value="@kind.Key()" selected="@(Model.Form.Kind == kind.Key())">@kind.Name()</option>
-                    }
-                </select>
-            </label>
-            <ul id="kind-hint" class="hint">
-                <li><strong>Ollama</strong>: a local Ollama server, e.g. <code>http://host.docker.internal:11434</code>. Nextcloud reaches it at <code>/v1</code>.</li>
-                <li><strong>OpenAI-compatible</strong>: OpenAI (<code>https://api.openai.com/v1</code>) or any server speaking its API; the URL includes <code>/v1</code>.</li>
-                <li><strong>Anthropic</strong>, <strong>Google Gemini</strong>: cloud services; leave the URL empty for the provider's own. Mail only: Nextcloud cannot summarise with them.</li>
-                <li><strong>laya-mlx / TypeSafe</strong>: a typed-decision model behind TypeSafe's Jev API, e.g. the laya-mlx bridge at <code>http://host.docker.internal:8766</code>. Mail only.</li>
-            </ul>
-            <label>Base URL, as the containers reach it
-                <input asp-for="Form.Url" type="url" autocomplete="off" spellcheck="false" placeholder="http://host.docker.internal:11434">
-            </label>
-            <label>Model
-                <input asp-for="Form.Model" autocomplete="off" spellcheck="false" placeholder="gemma4:26b">
-            </label>
-            <label>API key
-                <input type="password" name="apiKey" autocomplete="off" spellcheck="false" aria-describedby="key-hint">
-            </label>
-            <p id="key-hint" class="hint">Stored encrypted by each server and never shown. Leave empty to keep the current key while the kind and URL stay the same; a local server usually needs none.</p>
-        </fieldset>
+    <button type="submit">Apply to both servers</button>
+</section>
+</form>
 
-        <fieldset>
-            <legend>Spam and phishing</legend>
-            <label class="choice"><input asp-for="Form.SpamOn" type="checkbox"> Classify inbound mail with the AI service</label>
-            @if (mail?.Licensed == true)
-            {
-                <label class="choice"><input asp-for="Form.Shadow" type="checkbox"> Shadow mode: log verdicts and add them as a header, without scoring them</label>
-            }
-            else
-            {
-                <label>Refuse phishing and malware at this confidence or more
-                    <input asp-for="Form.RejectAbove" inputmode="decimal" autocomplete="off" placeholder="@SpamHookConfig.SuggestedRejectAbove.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)" aria-describedby="reject-hint">
-                </label>
-                <p id="reject-hint" class="hint">Empty (the default) only files them into Junk. Between 0.5 and 1 bounces them to the sender. Most models report confidence that is not a real probability (some answer 1.00 for everything), so set this only for a model whose confidence you have checked. Senders whose domain passes DMARC are never bounced.</p>
-            }
-        </fieldset>
-
-        <fieldset>
-            <legend>Call recordings (Nextcloud)</legend>
-            <label>Transcription server (OpenAI-compatible audio)
-                <input asp-for="Form.TranscriptionUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1" aria-describedby="stt-hint">
-            </label>
-            <label>Transcription model
-                <input asp-for="Form.TranscriptionModel" autocomplete="off" spellcheck="false" placeholder="whisper-1">
-            </label>
-            <label>Transcription API key
-                <input type="password" name="transcriptionApiKey" autocomplete="off" spellcheck="false">
-            </label>
-            <p id="stt-hint" class="hint">It is sent each recording as Talk stored it (webm or Ogg): OpenAI and Whisper servers such as speaches take those, Ollama's audio models do not. Leave both empty to turn transcripts off.</p>
-            <label class="choice"><input asp-for="Form.SummariesOn" type="checkbox"> Summarise transcripts with the AI service (Ollama or OpenAI-compatible)</label>
-        </fieldset>
-        <button type="submit">Apply to both servers</button>
-    </form>
+<section class="panel">
     <form method="post" asp-page-handler="TurnOff" class="remove">
-        <label class="choice"><input type="checkbox" name="confirm" value="true" required> Turn AI off on both servers</label>
+        <label class="choice"><input type="checkbox" name="confirm" value="true" required> Turn AI off on both servers: mail goes back to the built-in filter only, and Nextcloud stops transcribing</label>
         <button type="submit" class="secondary">Turn off</button>
     </form>
 </section>
+<script src="~/js/ai-settings.js" asp-append-version="true"></script>

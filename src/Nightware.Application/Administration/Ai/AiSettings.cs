@@ -145,7 +145,8 @@ public sealed class ApplyAiSettings(
     ISecretSealer sealer,
     AiOptions options,
     IMailboxJunkFiling junkFiling,
-    IAuditLog audit)
+    IAuditLog audit,
+    IAiModelCatalog catalog)
 {
     public async Task<Result<AiApplyOutcome>> ExecuteAsync(AiSettingsInput input, CancellationToken cancellationToken)
     {
@@ -204,6 +205,18 @@ public sealed class ApplyAiSettings(
         string? typed = Blank(input.ApiKey) ? null : input.ApiKey!.Trim();
         if (current.Licensed)
         {
+            if (endpoint.Model.Length == 0)
+            {
+                // Stalwart's AI stage must be told a model; laya-mlx's bridge names the one it serves.
+                Result<IReadOnlyList<string>> served = await catalog.ListAsync(endpoint.Kind, endpoint.Url, typed, cancellationToken).ConfigureAwait(false);
+                if (!served.IsSuccess)
+                {
+                    return (Result.Failure(served.Error), MailAiMode.Native, null);
+                }
+
+                endpoint = endpoint with { Model = served.Value[0] };
+            }
+
             // Null keeps Stalwart's key, which it never shows, but only for the same model endpoint.
             bool same = current.Mode == MailAiMode.Native && endpoint.Kind == current.NativeEndpoint?.Kind && SameUrl(endpoint.Url, current.NativeEndpoint.Url);
             string? key = typed ?? (same ? null : string.Empty);
@@ -269,9 +282,9 @@ public sealed class ApplyAiSettings(
         bool needsService = input.SpamOn || input.SummariesOn;
         if (needsService)
         {
-            if (Blank(input.Model))
+            if (input.Kind.NeedsModel() && Blank(input.Model))
             {
-                return Error.Validation("Enter the model the service should use.", "model");
+                return Error.Validation("Choose the model the service should use.", "model");
             }
 
             Uri? url = null;
@@ -287,7 +300,8 @@ public sealed class ApplyAiSettings(
                 return Error.Validation($"Enter the {input.Kind.Name()} server's base URL, as the mail server and Nextcloud containers reach it.", "url");
             }
 
-            endpoint = new AiEndpoint(input.Kind, url, input.Model!.Trim());
+            // laya-mlx serves one model: whatever was posted for it is ignored.
+            endpoint = new AiEndpoint(input.Kind, url, input.Kind.NeedsModel() ? input.Model!.Trim() : string.Empty);
         }
 
         if (input.RejectAbove is { } reject && (double.IsNaN(reject) || reject < 0.5 || reject > 1))

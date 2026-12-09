@@ -1,22 +1,101 @@
 using System.Globalization;
 
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
+using Microsoft.Extensions.Options;
 
 using Nightware.Application.Administration;
 using Nightware.Application.Administration.Ai;
 using Nightware.Domain.Administration;
 using Nightware.Domain.Kernel;
+using Nightware.Hosting.Http;
 
 namespace Nightware.Admin.Pages.Ai;
 
 /// <summary>
-/// The AI service the stack uses (ADR 0010), global admins only: Stalwart's spam classification (its own AI stage when
-/// licensed, Nightware's hook otherwise) and Nextcloud's recording transcripts and summaries. Read from both backends on
-/// every visit; keys are entered, never shown.
+/// The AI service the stack uses (ADR 0010), global admins only, in three parts: the service itself; Mail, which
+/// classifies inbound mail with the mail server's built-in filter alone or with the service too (through Stalwart's own
+/// AI stage when licensed, Nightware's hook otherwise); and Call recordings, Nextcloud's transcripts and summaries. Read
+/// from both backends on every visit; keys are entered, never shown. The page runs one script of its own
+/// (<c>js/ai-settings.js</c>: the model list and fields that depend on the kind); without it, "Find models" reloads the
+/// page with the list.
 /// </summary>
-public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, ApplyAiSettings applySettings) : ConsolePageModel(actor)
+public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, ApplyAiSettings applySettings, ListAiModels listModels, IOptions<SecurityHeadersOptions> headers)
+    : ConsolePageModel(actor)
 {
     public AiOverview Overview { get; private set; } = null!;
+
+    /// <summary>The models the service listed, when the page was reloaded to find them; empty otherwise.</summary>
+    public IReadOnlyList<string> Models { get; private set; } = [];
+
+    public override void OnPageHandlerExecuting(PageHandlerExecutingContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        HttpContext.Items[SecurityHeadersMiddleware.ContentSecurityPolicyItem] = AllowOwnScript(headers.Value.ContentSecurityPolicy);
+        base.OnPageHandlerExecuting(context);
+    }
+
+    /// <summary>The console's policy with this origin's scripts and calls allowed (never inline script), for the page's own file.</summary>
+    internal static string AllowOwnScript(string policy)
+    {
+        ArgumentNullException.ThrowIfNull(policy);
+        var directives = policy.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Where(static d => !d.StartsWith("script-src ", StringComparison.Ordinal) && !d.StartsWith("connect-src ", StringComparison.Ordinal))
+            .ToList();
+        directives.InsertRange(1, ["script-src 'self'", "connect-src 'self'"]);
+        return string.Join("; ", directives);
+    }
+
+    /// <summary>
+    /// The service's models. Asked by the page's script (<c>Accept: application/json</c>: the names, or the reason they
+    /// could not be listed), or by the "Find models" button without it (the page again, with a model list).
+    /// </summary>
+    public async Task<IActionResult> OnPostModelsAsync(string? apiKey, CancellationToken cancellationToken)
+    {
+        Result<IReadOnlyList<string>> models = await listModels.ExecuteAsync(Form.Kind, Form.Url, apiKey, cancellationToken);
+        bool wantsJson = Request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase);
+        if (wantsJson)
+        {
+            if (!models.IsSuccess && models.Error.Kind == ErrorKind.Forbidden)
+            {
+                return StatusCode(StatusCodes.Status403Forbidden);
+            }
+
+            return models.IsSuccess ? new JsonResult(new { models = models.Value }) : new JsonResult(new { error = models.Error.Message });
+        }
+
+        if (!models.IsSuccess)
+        {
+            return Fail(models.Error) ?? await RenderAsync(cancellationToken);
+        }
+
+        Models = models.Value;
+        return await RenderAsync(cancellationToken);
+    }
+
+    /// <summary>What reads inbound mail, in words: the mail server's built-in filter, and the AI service when one is used.</summary>
+    public static string MailStatus(MailAiView mail)
+    {
+        ArgumentNullException.ThrowIfNull(mail);
+        string service = mail.Endpoint is { } e ? ServiceName(e) : "the AI service";
+        return mail.Mode switch
+        {
+            MailAiMode.Hook when mail.HookUnreadable => "The mail server's built-in spam filter, plus an AI service whose settings this console can no longer read",
+            MailAiMode.Hook => $"The mail server's built-in spam filter, plus {service} through Nightware's classifier",
+            MailAiMode.Native => $"The mail server's built-in spam filter, plus {service} through Stalwart's own AI stage"
+                + (mail.Scoring == MailAiScoring.Shadow ? " (shadow: verdicts are logged, not scored)" : string.Empty),
+            _ => "The mail server's built-in spam filter only",
+        };
+    }
+
+    /// <summary>A service as people name it: kind, model (laya-mlx names none) and where it is.</summary>
+    public static string ServiceName(AiEndpoint endpoint)
+    {
+        ArgumentNullException.ThrowIfNull(endpoint);
+        string model = endpoint.Model.Length > 0 ? $" {endpoint.Model}" : string.Empty;
+        string at = endpoint.Url is { } url ? $" at {url.AbsoluteUri.TrimEnd('/')}" : string.Empty;
+        return $"{endpoint.Kind.Name()}{model}{at}";
+    }
 
     /// <summary>The form's non-secret fields, kept across a failed post.</summary>
     [BindProperty]
@@ -80,7 +159,10 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
         AiApplyOutcome outcome = applied.Value;
         if (outcome.Mail.IsSuccess && outcome.Groupware.IsSuccess)
         {
-            Notice = AppliedNotice(input, outcome);
+            Notice = AppliedNotice(input, outcome)
+                + (!input.SpamOn && !input.SummariesOn && (!string.IsNullOrWhiteSpace(input.Url) || !string.IsNullOrWhiteSpace(input.Model))
+                    ? " The AI service is not used for mail or summaries, so it was not saved: the servers that use it keep it."
+                    : string.Empty);
             return RedirectToPage();
         }
 
@@ -133,7 +215,7 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
                 "The mail server took the settings, but its AI stage did not run on a test message: check its Enterprise licence and that it reaches the service.",
             MailAiMode.Native => "The mail server classifies inbound mail with its own AI stage" + (input.Scoring == MailAiScoring.Shadow ? ", logging verdicts without scoring them." : "."),
             MailAiMode.Hook => "The mail server sends inbound mail to Nightware's classifier; mail it judges junk goes to Junk" + (input.RejectAbove is { } r ? $", and phishing or malware at {r:0.##} confidence or more is refused." : "."),
-            _ => "The mail server does not classify with AI.",
+            _ => "Inbound mail is classified by the mail server's built-in spam filter only.",
         });
         if (outcome.JunkFiling is { } filing)
         {

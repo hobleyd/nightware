@@ -50,13 +50,13 @@ public sealed record SpamHookConfig(AiProviderKind Kind, Uri? Url, string Model,
         try
         {
             Wire? wire = JsonSerializer.Deserialize(json, SpamHookJson.Default.Wire);
-            if (wire is null || !AiProviderKinds.TryParse(wire.Kind, out AiProviderKind kind) || string.IsNullOrWhiteSpace(wire.Model))
+            if (wire is null || !AiProviderKinds.TryParse(wire.Kind, out AiProviderKind kind) || (kind.NeedsModel() && string.IsNullOrWhiteSpace(wire.Model)))
             {
                 return null;
             }
 
             Uri? url = wire.Url is null ? null : Uri.TryCreate(wire.Url, UriKind.Absolute, out Uri? parsed) ? parsed : null;
-            return new SpamHookConfig(kind, url, wire.Model, string.IsNullOrEmpty(wire.ApiKey) ? null : wire.ApiKey)
+            return new SpamHookConfig(kind, url, wire.Model ?? string.Empty, string.IsNullOrEmpty(wire.ApiKey) ? null : wire.ApiKey)
             {
                 RejectAbove = wire.RejectAbove,
                 JunkAbove = wire.JunkAbove ?? 0.65,

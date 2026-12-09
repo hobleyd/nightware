@@ -69,6 +69,21 @@ API keys are write-only: blank keeps the stored one. Applying writes Stalwart
 then Nextcloud; a failure in one leaves the other applied and shows Repair,
 never rolls back.
 
+**Page layout (amended 2026-12-09).** The page has three equal parts: the AI
+service (kind, URL, model, key), Mail (what classifies inbound mail: the mail
+server's built-in spam filter only, or the built-in filter and the AI service,
+through Stalwart's AI stage when licensed and Nightware's hook otherwise), and
+Call recordings (transcription, and summaries with the AI service). The Mail
+line names what reads mail now; the built-in filter runs in every case. The
+model is a list the console asks the service for (Ollama `/api/tags`,
+OpenAI-compatible `/models`, the laya-mlx bridge's `/v1/models`, Anthropic and
+Gemini model lists), through the page's own script file under a policy that
+allows this origin's scripts only; without the script a "Find models" button
+reloads the page with the list. laya-mlx takes no model: its bridge serves one
+and answers without being told (verified); for Stalwart's AI stage, which must be
+told, the bridge's listed model is used. A service nothing uses is not saved
+anywhere (the console stores nothing), and the page says so.
+
 ### D2 — Native when licensed, hook otherwise
 The page reads `x:Enterprise`. Licensed: it writes `x:AiModel` + `x:SpamAi`
 (`Enable`, one tier, Stalwart's default categories, signals and instructions,

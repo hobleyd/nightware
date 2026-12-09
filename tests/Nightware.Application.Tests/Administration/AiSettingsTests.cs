@@ -37,7 +37,9 @@ public sealed class AiSettingsTests
 
     private readonly IMailboxJunkFiling _filing = Substitute.For<IMailboxJunkFiling>();
 
-    private ApplyAiSettings Apply => new(_bed.Actor, _mail, _groupware, _sealer, _options, _filing, _bed.Audit);
+    private readonly IAiModelCatalog _catalog = Substitute.For<IAiModelCatalog>();
+
+    private ApplyAiSettings Apply => new(_bed.Actor, _mail, _groupware, _sealer, _options, _filing, _bed.Audit, _catalog);
 
     private static AiSettingsInput Input(AiProviderKind kind = AiProviderKind.Ollama, string? url = "http://host.docker.internal:11434", string? key = null) => new()
     {
@@ -183,6 +185,36 @@ public sealed class AiSettingsTests
     [InlineData(AiProviderKind.Ollama, "http://x:11434", "", "model")]
     public void The_service_is_validated(AiProviderKind kind, string? url, string model, string target) =>
         ApplyAiSettings.Validate(new AiSettingsInput { Kind = kind, Url = url, Model = model, SpamOn = true }).Error!.Target.ShouldBe(target);
+
+    [Fact]
+    public async Task Laya_mlx_needs_no_model_and_a_posted_one_is_ignored()
+    {
+        var laya = new AiSettingsInput { Kind = AiProviderKind.TypeSafe, Url = "http://host.docker.internal:8766", Model = "anything", SpamOn = true };
+
+        ApplyAiSettings.Validate(laya with { Model = null }).IsSuccess.ShouldBeTrue();
+        await Apply.ExecuteAsync(laya, Ct);
+
+        MailAiHook hook = (MailAiHook)_mail.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IMailAi.UseHookAsync)).GetArguments()[0]!;
+        SpamHookConfig config = SpamHookConfig.Unseal(_sealer, hook.SealedConfig)!;
+        config.Kind.ShouldBe(AiProviderKind.TypeSafe);
+        config.Model.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Stalwarts_own_stage_is_told_the_model_the_laya_bridge_serves()
+    {
+        _mail.GetAsync(Ct).Returns(new MailAiState(true, MailAiMode.Off));
+        _catalog.ListAsync(AiProviderKind.TypeSafe, new Uri("http://host.docker.internal:8766"), null, Ct)
+            .Returns(Result<IReadOnlyList<string>>.Success(["aac6fef/laya-mlx"]));
+
+        await Apply.ExecuteAsync(new AiSettingsInput { Kind = AiProviderKind.TypeSafe, Url = "http://host.docker.internal:8766", SpamOn = true }, Ct);
+
+        await _mail.Received(1).UseNativeAsync(Arg.Is<NativeMailAi>(n => n.Endpoint.Model == "aac6fef/laya-mlx"), Arg.Any<CancellationToken>());
+
+        _catalog.ListAsync(default, default, default, Ct).ReturnsForAnyArgs(Error.Validation("unreachable", "url"));
+        AiApplyOutcome failed = (await Apply.ExecuteAsync(new AiSettingsInput { Kind = AiProviderKind.TypeSafe, Url = "http://host.docker.internal:8766", SpamOn = true }, Ct)).Value;
+        failed.Mail.Error!.Target.ShouldBe("url");
+    }
 
     [Fact]
     public void Cloud_services_need_no_url() =>

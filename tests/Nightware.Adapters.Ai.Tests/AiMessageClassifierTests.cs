@@ -131,6 +131,7 @@ public sealed class AiMessageClassifierTests : IDisposable
         MessageVerdict verdict = (await Classifier.ClassifyAsync(Config(AiProviderKind.TypeSafe), Phish, Ct)).Value;
 
         verdict.ShouldBe(new MessageVerdict("bulk_spam", 0.685));
+        Sent()["model"]!.GetValue<string>().ShouldBe("m1");
         JsonObject questions = Sent()["questions"]!.AsObject();
         questions["category"]!["type"]!.GetValue<string>().ShouldBe("choice");
         questions["category"]!["criteria"]!.AsObject().Count.ShouldBe(7);
@@ -173,5 +174,15 @@ public sealed class AiMessageClassifierTests : IDisposable
         AiMessageClassifier.At(null, "https://api.anthropic.com", "v1/messages").ShouldBe(new Uri("https://api.anthropic.com/v1/messages"));
         AiMessageClassifier.At(new Uri("http://ollama:11434/"), null, "api/chat").ShouldBe(new Uri("http://ollama:11434/api/chat"));
         Should.Throw<InvalidOperationException>(() => AiMessageClassifier.At(null, null, "api/chat"));
+    }
+
+    [Fact]
+    public async Task Jev_names_no_model_when_none_was_configured()
+    {
+        Answer("/v1/systemone", """{"answers":{"category":{"choice":"legitimate","probabilities":{"legitimate":0.9}},"impersonation":{"noul":0.1},"credential_request":{"noul":0.1}}}""");
+
+        await Classifier.ClassifyAsync(new SpamHookConfig(AiProviderKind.TypeSafe, new Uri(_server.Url!), "", null), Phish, Ct);
+
+        Sent().ContainsKey("model").ShouldBeFalse();
     }
 }

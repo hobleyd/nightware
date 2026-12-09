@@ -107,6 +107,20 @@ public sealed class SpamHookTests
             .ShouldBe(new SpamHookDecision($"malware; p=0.99; junk=yes; dmarc={dmarc}", reject));
 
     [Fact]
+    public void A_sealed_laya_config_opens_without_a_model_and_others_do_not()
+    {
+        string json = "";
+        _sealer.Seal(SpamHookConfig.SealPurpose, Arg.Do<string>(j => json = j)).Returns("sealed");
+        _sealer.TryUnseal(SpamHookConfig.SealPurpose, "sealed", out Arg.Any<string>()).Returns(c => { c[2] = json; return true; });
+
+        new SpamHookConfig(AiProviderKind.TypeSafe, new Uri("http://laya:8766"), "", null).Seal(_sealer);
+        SpamHookConfig.Unseal(_sealer, "sealed")!.Kind.ShouldBe(AiProviderKind.TypeSafe);
+
+        new SpamHookConfig(AiProviderKind.Ollama, new Uri("http://ollama:11434"), "", null).Seal(_sealer);
+        SpamHookConfig.Unseal(_sealer, "sealed").ShouldBeNull();
+    }
+
+    [Fact]
     public void Refusing_is_off_until_a_threshold_is_set() =>
         new SpamHookConfig(AiProviderKind.Ollama, null, "m", null).RejectAbove.ShouldBeNull();
 

@@ -110,6 +110,7 @@ public static class AdministrationServiceCollectionExtensions
         services.TryAddScoped<Ai.ApplyAiSettings>();
         services.TryAddScoped<Ai.ClassifyInboundMessage>();
         services.TryAddScoped<Ai.KeepJunkFiling>();
+        services.TryAddScoped<Ai.ListAiModels>();
         services.TryAddScoped<Phishing.PhishingScope>();
         services.TryAddSingleton<Phishing.ReportedThreatsCache>();
         services.TryAddScoped<Phishing.ReadReportedThreats>();

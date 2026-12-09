@@ -60,6 +60,13 @@ public static class AiProviderKinds
     /// <summary>Whether Nextcloud's integration_openai can use the service for summaries (it speaks OpenAI-compatible chat only).</summary>
     public static bool ServesNextcloud(this AiProviderKind kind) => kind is AiProviderKind.Ollama or AiProviderKind.OpenAiCompatible;
 
+    /// <summary>
+    /// Whether the admin names a model. laya-mlx's bridge serves exactly one and answers without being told which, so
+    /// for <see cref="AiProviderKind.TypeSafe"/> the model is empty (or, where a server must be told, the one the
+    /// bridge lists).
+    /// </summary>
+    public static bool NeedsModel(this AiProviderKind kind) => kind != AiProviderKind.TypeSafe;
+
     /// <summary>Whether the service needs a base URL (the cloud providers have a default).</summary>
     public static bool NeedsUrl(this AiProviderKind kind) => kind is AiProviderKind.Ollama or AiProviderKind.TypeSafe or AiProviderKind.OpenAiCompatible;
 
