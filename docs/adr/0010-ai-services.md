@@ -84,6 +84,22 @@ and answers without being told (verified); for Stalwart's AI stage, which must b
 told, the bridge's listed model is used. A service nothing uses is not saved
 anywhere (the console stores nothing), and the page says so.
 
+**Two services, one for mail (amended 2026-12-09, 1.101).** An LLM (Ollama,
+OpenAI-compatible, Anthropic, Gemini) and a Type 1 model (laya-mlx behind
+TypeSafe's Jev API) can both be set up at once. The page's top block is the
+status and the choices: **Mail** picks one of the built-in filter only, the LLM
+or the Type 1 model (either/or); **Call recordings** shows the transcription
+server; **Call summaries** picks off or the LLM (Ollama or OpenAI-compatible
+only). Below it, the LLM, the Type 1 model and the transcription server are set
+up. Both services, their keys, each one's refusal threshold and Mail's choice
+are sealed together (`AiServicesConfig`) into the Nightware hook's header. The
+hook stays switched off (`enable` = `false`; verified on 1.1.0: Stalwart then
+makes no call, and a 3,000-character header is stored intact) whenever it is not
+what classifies mail: on the built-in filter, and beside Stalwart's own AI
+stage when licensed. So the mail server keeps both services and the console
+still stores nothing. A hook sealed before this (one service) opens into its
+slot. "Forget" removes the hook, the model and Nextcloud's settings.
+
 ### D2 — Native when licensed, hook otherwise
 The page reads `x:Enterprise`. Licensed: it writes `x:AiModel` + `x:SpamAi`
 (`Enable`, one tier, Stalwart's default categories, signals and instructions,

@@ -50,9 +50,11 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
     /// The service's models. Asked by the page's script (<c>Accept: application/json</c>: the names, or the reason they
     /// could not be listed), or by the "Find models" button without it (the page again, with a model list).
     /// </summary>
-    public async Task<IActionResult> OnPostModelsAsync(string? apiKey, CancellationToken cancellationToken)
+    public async Task<IActionResult> OnPostModelsAsync(string? kind, string? url, string? apiKey, string? llmApiKey, CancellationToken cancellationToken)
     {
-        Result<IReadOnlyList<string>> models = await listModels.ExecuteAsync(Form.Kind, Form.Url, apiKey, cancellationToken);
+        // The script names the service; the "Find models" button posts the whole form, whose LLM is asked.
+        Result<IReadOnlyList<string>> models = await listModels.ExecuteAsync(
+            kind ?? Form.LlmKind, url ?? Form.LlmUrl, apiKey ?? llmApiKey, cancellationToken);
         bool wantsJson = Request.Headers.Accept.ToString().Contains("application/json", StringComparison.OrdinalIgnoreCase);
         if (wantsJson)
         {
@@ -101,7 +103,8 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
     [BindProperty]
     public AiForm Form { get; set; } = new();
 
-    public IReadOnlyList<AiProviderKind> Kinds => AiProviderKinds.All;
+    /// <summary>The kinds of LLM (laya-mlx is the Type 1 model, set up on its own).</summary>
+    public IReadOnlyList<AiProviderKind> Kinds => [.. AiProviderKinds.All.Where(static k => k != AiProviderKind.TypeSafe)];
 
     public async Task<IActionResult> OnGetAsync(CancellationToken cancellationToken)
     {
@@ -116,35 +119,31 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
     }
 
     /// <summary>Keys are handler arguments, never bound properties, so a failed post cannot render them back.</summary>
-    public async Task<IActionResult> OnPostApplyAsync(string? apiKey, string? transcriptionApiKey, CancellationToken cancellationToken)
+    public async Task<IActionResult> OnPostApplyAsync(string? llmApiKey, string? typeOneApiKey, string? transcriptionApiKey, CancellationToken cancellationToken)
     {
-        if (!AiProviderKinds.TryParse(Form.Kind, out AiProviderKind kind))
+        if (!AiProviderKinds.TryParse(Form.LlmKind, out AiProviderKind kind) || kind == AiProviderKind.TypeSafe)
         {
-            ModelState.AddModelError(string.Empty, "Choose the kind of AI service from the list.");
+            ModelState.AddModelError(string.Empty, "Choose the kind of LLM from the list.");
             return await RenderAsync(cancellationToken);
         }
 
-        double? reject = null;
-        if (!string.IsNullOrWhiteSpace(Form.RejectAbove))
+        if (!TryThreshold(Form.LlmRejectAbove, "llmRejectAbove", out double? llmReject) || !TryThreshold(Form.TypeOneRejectAbove, "typeOneRejectAbove", out double? typeOneReject))
         {
-            if (!double.TryParse(Form.RejectAbove, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
-            {
-                ModelState.AddModelError("rejectAbove", "Enter the refusal threshold as a number such as 0.95, or leave it empty to never refuse.");
-                return await RenderAsync(cancellationToken);
-            }
-
-            reject = parsed;
+            return await RenderAsync(cancellationToken);
         }
 
         var input = new AiSettingsInput
         {
-            Kind = kind,
-            Url = Form.Url,
-            Model = Form.Model,
-            ApiKey = apiKey,
-            SpamOn = Form.SpamOn,
+            LlmKind = kind,
+            LlmUrl = Form.LlmUrl,
+            LlmModel = Form.LlmModel,
+            LlmApiKey = llmApiKey,
+            LlmRejectAbove = llmReject,
+            TypeOneUrl = Form.TypeOneUrl,
+            TypeOneApiKey = typeOneApiKey,
+            TypeOneRejectAbove = typeOneReject,
+            Mail = AiForm.ParseMail(Form.Mail),
             Scoring = Form.Shadow ? MailAiScoring.Shadow : MailAiScoring.Automatic,
-            RejectAbove = reject,
             SummariesOn = Form.SummariesOn,
             TranscriptionUrl = Form.TranscriptionUrl,
             TranscriptionModel = Form.TranscriptionModel,
@@ -159,10 +158,7 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
         AiApplyOutcome outcome = applied.Value;
         if (outcome.Mail.IsSuccess && outcome.Groupware.IsSuccess)
         {
-            Notice = AppliedNotice(input, outcome)
-                + (!input.SpamOn && !input.SummariesOn && (!string.IsNullOrWhiteSpace(input.Url) || !string.IsNullOrWhiteSpace(input.Model))
-                    ? " The AI service is not used for mail or summaries, so it was not saved: the servers that use it keep it."
-                    : string.Empty);
+            Notice = AppliedNotice(input, outcome);
             return RedirectToPage();
         }
 
@@ -177,11 +173,29 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
         return await RenderAsync(cancellationToken);
     }
 
+    private bool TryThreshold(string? text, string target, out double? value)
+    {
+        value = null;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return true;
+        }
+
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double parsed))
+        {
+            value = parsed;
+            return true;
+        }
+
+        ModelState.AddModelError(target, "Enter the refusal threshold as a number such as 0.95, or leave it empty to never refuse.");
+        return false;
+    }
+
     public async Task<IActionResult> OnPostTurnOffAsync(bool confirm, CancellationToken cancellationToken)
     {
         if (!confirm)
         {
-            ModelState.AddModelError(string.Empty, "Tick the box to confirm turning AI off.");
+            ModelState.AddModelError(string.Empty, "Tick the box to confirm forgetting the AI services.");
             return await RenderAsync(cancellationToken);
         }
 
@@ -193,7 +207,7 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
 
         if (applied.Value is { Mail.IsSuccess: true, Groupware.IsSuccess: true })
         {
-            Notice = "AI is off: the mail server no longer classifies with it and Nextcloud no longer transcribes recordings.";
+            Notice = "The AI services are forgotten: mail uses the built-in spam filter only, and Nextcloud no longer transcribes recordings.";
             return RedirectToPage();
         }
 
@@ -214,7 +228,8 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
             MailAiMode.Native when outcome.Probe is { Ran: false } =>
                 "The mail server took the settings, but its AI stage did not run on a test message: check its Enterprise licence and that it reaches the service.",
             MailAiMode.Native => "The mail server classifies inbound mail with its own AI stage" + (input.Scoring == MailAiScoring.Shadow ? ", logging verdicts without scoring them." : "."),
-            MailAiMode.Hook => "The mail server sends inbound mail to Nightware's classifier; mail it judges junk goes to Junk" + (input.RejectAbove is { } r ? $", and phishing or malware at {r:0.##} confidence or more is refused." : "."),
+            MailAiMode.Hook => $"The mail server sends inbound mail to Nightware's classifier, using the {(input.Mail == MailClassifier.TypeOne ? "Type 1 model" : "LLM")}; mail it judges junk goes to Junk"
+                + ((input.Mail == MailClassifier.TypeOne ? input.TypeOneRejectAbove : input.LlmRejectAbove) is { } r ? $", and phishing or malware at {r:0.##} confidence or more is refused." : "."),
             _ => "Inbound mail is classified by the mail server's built-in spam filter only.",
         });
         if (outcome.JunkFiling is { } filing)
@@ -264,17 +279,22 @@ public sealed class IndexModel(IAdminActor actor, GetAiSettings getSettings, App
 /// <summary>The page's form, without keys.</summary>
 public sealed class AiForm
 {
-    public string Kind { get; set; } = AiProviderKind.Ollama.Key();
+    public string LlmKind { get; set; } = AiProviderKind.Ollama.Key();
 
-    public string? Url { get; set; }
+    public string? LlmUrl { get; set; }
 
-    public string? Model { get; set; }
+    public string? LlmModel { get; set; }
 
-    public bool SpamOn { get; set; }
+    public string? LlmRejectAbove { get; set; }
+
+    public string? TypeOneUrl { get; set; }
+
+    public string? TypeOneRejectAbove { get; set; }
+
+    /// <summary><c>builtin</c>, <c>llm</c> or <c>type1</c>.</summary>
+    public string Mail { get; set; } = "builtin";
 
     public bool Shadow { get; set; }
-
-    public string? RejectAbove { get; set; }
 
     public bool SummariesOn { get; set; }
 
@@ -282,27 +302,40 @@ public sealed class AiForm
 
     public string? TranscriptionModel { get; set; }
 
+    public static MailClassifier ParseMail(string? value) => value switch
+    {
+        "llm" => MailClassifier.Llm,
+        "type1" => MailClassifier.TypeOne,
+        _ => MailClassifier.BuiltIn,
+    };
+
+    public static string MailKey(MailClassifier mail) => mail switch
+    {
+        MailClassifier.Llm => "llm",
+        MailClassifier.TypeOne => "type1",
+        _ => "builtin",
+    };
+
     /// <summary>The form as the backends have it now.</summary>
     public static AiForm From(AiOverview overview)
     {
         ArgumentNullException.ThrowIfNull(overview);
         var form = new AiForm();
-        if (overview.Service is { } service)
+        if (overview.Llm is { } llm)
         {
-            form.Kind = service.Kind.Key();
-            form.Url = service.Url?.AbsoluteUri.TrimEnd('/');
-            form.Model = service.Model;
+            form.LlmKind = llm.Kind.Key();
+            form.LlmUrl = llm.Url?.AbsoluteUri.TrimEnd('/');
+            form.LlmModel = llm.Model;
         }
 
         if (overview.Mail.IsSuccess)
         {
             MailAiView mail = overview.Mail.Value;
-            form.SpamOn = mail.Mode != MailAiMode.Off;
+            form.TypeOneUrl = mail.TypeOne?.Url?.AbsoluteUri.TrimEnd('/');
+            form.LlmRejectAbove = mail.LlmRejectAbove?.ToString("0.##", CultureInfo.InvariantCulture);
+            form.TypeOneRejectAbove = mail.TypeOneRejectAbove?.ToString("0.##", CultureInfo.InvariantCulture);
+            form.Mail = MailKey(mail.Mail);
             form.Shadow = mail.Scoring == MailAiScoring.Shadow;
-            if (mail.Mode == MailAiMode.Hook)
-            {
-                form.RejectAbove = mail.RejectAbove?.ToString("0.##", CultureInfo.InvariantCulture);
-            }
         }
 
         if (overview.Groupware.IsSuccess)

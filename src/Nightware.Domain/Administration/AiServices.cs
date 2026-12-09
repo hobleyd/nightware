@@ -38,7 +38,7 @@ public static class AiProviderKinds
         AiProviderKind.OpenAiCompatible => "OpenAI-compatible",
         AiProviderKind.Anthropic => "Anthropic",
         AiProviderKind.Gemini => "Google Gemini",
-        AiProviderKind.TypeSafe => "laya-mlx / TypeSafe",
+        AiProviderKind.TypeSafe => "Type 1 model (laya-mlx)",
         _ => throw new ArgumentOutOfRangeException(nameof(kind)),
     };
 

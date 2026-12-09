@@ -121,6 +121,29 @@ public sealed class SpamHookTests
     }
 
     [Fact]
+    public async Task The_hook_classifies_with_the_service_mail_uses_and_with_none_on_the_built_in_filter()
+    {
+        string json = "";
+        _sealer.Seal(SpamHookConfig.SealPurpose, Arg.Do<string>(j => json = j)).Returns("sealed");
+        _sealer.TryUnseal(SpamHookConfig.SealPurpose, "sealed", out Arg.Any<string>()).Returns(c => { c[2] = json; return true; });
+        var llm = new AiServiceSlot(new AiEndpoint(AiProviderKind.Ollama, new Uri("http://ollama:11434"), "gemma"), null, null);
+        var typeOne = new AiServiceSlot(new AiEndpoint(AiProviderKind.TypeSafe, new Uri("http://laya:8766"), ""), null, 0.97);
+        _classifier.ClassifyAsync(default!, default!, Ct).ReturnsForAnyArgs(new MessageVerdict(SpamCategories.Phishing, 0.99));
+
+        new AiServicesConfig(llm, typeOne, MailClassifier.TypeOne).Seal(_sealer);
+        (SpamHookDecision decision, _) = await Classify.ExecuteAsync("sealed", Message, Ct);
+        decision.Reject.ShouldBeTrue("the Type 1 model's own threshold applies");
+        await _classifier.Received(1).ClassifyAsync(Arg.Is<SpamHookConfig>(c => c.Kind == AiProviderKind.TypeSafe), Arg.Any<InboundMessage>(), Arg.Any<CancellationToken>());
+
+        _classifier.ClearReceivedCalls();
+        new AiServicesConfig(llm, typeOne, MailClassifier.BuiltIn).Seal(_sealer);
+        (SpamHookDecision unchanged, Error? failure) = await Classify.ExecuteAsync("sealed", Message, Ct);
+        unchanged.ShouldBe(SpamHookDecision.Unchanged);
+        failure.ShouldBeNull();
+        await _classifier.DidNotReceiveWithAnyArgs().ClassifyAsync(default!, default!, Ct);
+    }
+
+    [Fact]
     public void Refusing_is_off_until_a_threshold_is_set() =>
         new SpamHookConfig(AiProviderKind.Ollama, null, "m", null).RejectAbove.ShouldBeNull();
 

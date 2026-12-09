@@ -88,11 +88,43 @@ public sealed class StalwartMailAiTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task Native_creates_the_model_points_the_spam_stage_at_it_removes_our_hook_and_reloads()
+    public async Task A_switched_off_hook_reads_as_off_and_still_hands_back_the_services()
+    {
+        Reads(Snapshot(hooks: OurHook.Replace("\"id\":\"h1\"", "\"enable\":{\"match\":{},\"else\":\"false\"},\"id\":\"h1\"", StringComparison.Ordinal)));
+
+        MailAiState state = (await Ai.GetAsync(Ct)).Value;
+
+        state.Mode.ShouldBe(MailAiMode.Off);
+        state.SealedHookConfig.ShouldBe("CfDJ8-old");
+    }
+
+    [Theory]
+    [InlineData("""{"match":{},"else":"false"}""", false)]
+    [InlineData("""{"else":" false "}""", false)]
+    [InlineData("""{"match":{"0":{"if":"x","then":"true"}},"else":"false"}""", true)]
+    [InlineData("""{"else":"is_empty(authenticated_as)"}""", true)]
+    public void Only_a_never_true_expression_switches_the_hook_off(string enable, bool on) =>
+        StalwartMailAi.IsSwitchedOn(JsonNode.Parse($$"""{"enable":{{enable}}}""")!.AsObject()).ShouldBe(on);
+
+    [Fact]
+    public async Task A_switched_off_hook_is_written_with_a_false_expression_and_leaves_stalwarts_own_stage_alone()
+    {
+        Reads(Snapshot("Value", """{"@type":"Enable","tiers":{"0":{"modelId":"m1"}},"id":"singleton"}""", OurModel));
+        Answer("x:MtaHook/set", Call("x:MtaHook/set", """{"created":{"h":{"id":"h2"}}}"""), Reloaded);
+
+        (await Ai.UseHookAsync(new MailAiHook(new Uri("http://nightware-admin:8080/internal/spam-hook"), "sealed", ["172.31.250.0/24"]) { Enabled = false }, Ct)).IsSuccess.ShouldBeTrue();
+
+        _host.Calls("x:MtaHook/set").ShouldHaveSingleItem()[1]!["create"]!["h"]!["enable"]!.ToJsonString().ShouldBe("""{"else":"false"}""");
+        _host.Calls("x:SpamAi/set").ShouldBeEmpty();
+        _host.Calls("x:AiModel/set").ShouldBeEmpty();
+    }
+
+    [Fact]
+    public async Task Native_creates_the_model_points_the_spam_stage_at_it_leaves_our_hook_and_reloads()
     {
         Reads(Snapshot("Value", hooks: OurHook));
         Answer("x:AiModel/set", Call("x:AiModel/set", """{"created":{"m":{"id":"m2"}}}"""));
-        Answer("x:SpamAi/set", Call("x:SpamAi/set", Updated), Call("x:MtaHook/set", """{"destroyed":["h1"]}"""), Reloaded);
+        Answer("x:SpamAi/set", Call("x:SpamAi/set", Updated), Reloaded);
 
         Result applied = await Ai.UseNativeAsync(new NativeMailAi(new AiEndpoint(AiProviderKind.OpenAiCompatible, new Uri("https://api.openai.com/v1"), "gpt-5-mini"), "sk-test", MailAiScoring.Automatic), Ct);
 
@@ -105,7 +137,7 @@ public sealed class StalwartMailAiTests : IAsyncDisposable
         model["apiKey"]!.ToJsonString().ShouldBe("""{"@type":"Value","secret":"sk-test"}""");
         JsonObject spamAi = _host.Calls("x:SpamAi/set").ShouldHaveSingleItem()[1]!["update"]!["singleton"]!.AsObject();
         spamAi.ToJsonString().ShouldBe("""{"@type":"Enable","mode":"Automatic","tiers":{"0":{"modelId":"m2"}}}""");
-        _host.Calls("x:MtaHook/set").ShouldHaveSingleItem()[1]!["destroy"]!.AsArray().Select(i => i!.GetValue<string>()).ShouldBe(["h1"]);
+        _host.Calls("x:MtaHook/set").ShouldBeEmpty();
         _host.Calls("x:Action/set").ShouldHaveSingleItem()[1]!["create"]!["r"]!["@type"]!.GetValue<string>().ShouldBe("ReloadSettings");
     }
 

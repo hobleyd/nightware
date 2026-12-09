@@ -3,33 +3,48 @@ using Nightware.Domain.Kernel;
 
 namespace Nightware.Application.Administration.Ai;
 
-/// <summary>Stalwart's side as the page shows it: the hook's configuration unsealed, never its key.</summary>
+/// <summary>
+/// The mail server's side as the page shows it: both AI services as kept (never their keys), which one mail is set to use,
+/// and what actually reads mail now (<see cref="Mode"/>: the built-in filter alone, the Nightware hook, or Stalwart's own
+/// AI stage).
+/// </summary>
 public sealed record MailAiView(bool Licensed, MailAiMode Mode)
 {
-    public AiEndpoint? Endpoint { get; init; }
+    public AiEndpoint? Llm { get; init; }
 
-    public bool HasApiKey { get; init; }
+    public bool LlmHasKey { get; init; }
+
+    public double? LlmRejectAbove { get; init; }
+
+    public AiEndpoint? TypeOne { get; init; }
+
+    public bool TypeOneHasKey { get; init; }
+
+    public double? TypeOneRejectAbove { get; init; }
+
+    /// <summary>The service mail is set to use.</summary>
+    public MailClassifier Mail { get; init; } = MailClassifier.BuiltIn;
 
     public MailAiScoring Scoring { get; init; } = MailAiScoring.Automatic;
 
-    /// <summary>The hook's refusal threshold; null never refuses (hook mode only).</summary>
-    public double? RejectAbove { get; init; }
-
-    /// <summary>The hook is there but its configuration does not open (the console's key ring changed): apply again.</summary>
+    /// <summary>The services' settings are there but do not open (the console's key ring changed): enter them and apply again.</summary>
     public bool HookUnreadable { get; init; }
+
+    /// <summary>The service mail uses now, or null for the built-in filter alone.</summary>
+    public AiEndpoint? Endpoint => Mode == MailAiMode.Off ? null : Mail == MailClassifier.TypeOne ? TypeOne : Llm;
 }
 
 /// <summary>Both backends as read, each on its own (one being down does not hide the other).</summary>
 public sealed record AiOverview(Result<MailAiView> Mail, Result<GroupwareAiState> Groupware)
 {
-    /// <summary>The service the form starts from: the mail server's, else the one Nextcloud summarises with.</summary>
-    public AiEndpoint? Service
+    /// <summary>The LLM the form starts from: the one the mail server keeps, else the one Nextcloud summarises with.</summary>
+    public AiEndpoint? Llm
     {
         get
         {
-            if (Mail.IsSuccess && Mail.Value.Endpoint is { } mail)
+            if (Mail.IsSuccess && Mail.Value.Llm is { } llm)
             {
-                return mail;
+                return llm;
             }
 
             return Groupware.IsSuccess && Groupware.Value is { ServiceUrl: { } url, SummaryModel: { } model }
@@ -38,13 +53,13 @@ public sealed record AiOverview(Result<MailAiView> Mail, Result<GroupwareAiState
         }
     }
 
-    /// <summary>Nextcloud summarises with a service other than the mail server's (both configured).</summary>
+    /// <summary>Nextcloud summarises with a service other than the LLM the mail server keeps (both known).</summary>
     public bool GroupwareDiffers =>
-        Mail.IsSuccess && Mail.Value.Endpoint is { } mail
+        Mail.IsSuccess && Mail.Value.Llm is { } llm
         && Groupware.IsSuccess && Groupware.Value is { SummariesOn: true, ServiceUrl: { } url, SummaryModel: { } model }
-        && (!mail.Kind.ServesNextcloud()
-            || !string.Equals(mail.Kind.OpenAiBase(mail.Url)?.AbsoluteUri.TrimEnd('/'), url.AbsoluteUri.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
-            || !string.Equals(mail.Model, model, StringComparison.Ordinal));
+        && (!llm.Kind.ServesNextcloud()
+            || !string.Equals(llm.Kind.OpenAiBase(llm.Url)?.AbsoluteUri.TrimEnd('/'), url.AbsoluteUri.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(llm.Model, model, StringComparison.Ordinal));
 
     /// <summary>An OpenAI-compatible base as the form's service: Ollama's <c>/v1</c> on its usual port reads back as Ollama.</summary>
     internal static AiEndpoint FromOpenAiBase(Uri url, string model)
@@ -75,45 +90,66 @@ public sealed class GetAiSettings(IAdminActor actor, IMailAi mail, IGroupwareAi 
 
     internal MailAiView View(MailAiState state)
     {
-        if (state.Mode != MailAiMode.Hook)
+        var view = new MailAiView(state.Licensed, state.Mode) { Scoring = state.Scoring };
+        if (state.SealedHookConfig is not null)
         {
-            return new MailAiView(state.Licensed, state.Mode)
+            AiServicesConfig? services = AiServicesConfig.Unseal(sealer, state.SealedHookConfig);
+            if (services is null)
             {
-                Endpoint = state.Mode == MailAiMode.Native ? state.NativeEndpoint : null,
-                HasApiKey = state.Mode == MailAiMode.Native && state.NativeHasApiKey,
-                Scoring = state.Scoring,
+                return view with { HookUnreadable = true };
+            }
+
+            view = view with
+            {
+                Llm = services.Llm?.Endpoint,
+                LlmHasKey = services.Llm?.ApiKey is not null,
+                LlmRejectAbove = services.Llm?.RejectAbove,
+                TypeOne = services.TypeOne?.Endpoint,
+                TypeOneHasKey = services.TypeOne?.ApiKey is not null,
+                TypeOneRejectAbove = services.TypeOne?.RejectAbove,
+                Mail = services.Mail,
             };
         }
 
-        SpamHookConfig? config = SpamHookConfig.Unseal(sealer, state.SealedHookConfig);
-        return config is null
-            ? new MailAiView(state.Licensed, MailAiMode.Hook) { HookUnreadable = true }
-            : new MailAiView(state.Licensed, MailAiMode.Hook)
-            {
-                Endpoint = config.Endpoint,
-                HasApiKey = config.ApiKey is not null,
-                RejectAbove = config.RejectAbove,
-            };
+        // Stalwart's own stage set up before the services were kept beside it: its model is the one mail uses.
+        if (state.Mode == MailAiMode.Native && state.NativeEndpoint is { } native && view.Llm is null && view.TypeOne is null)
+        {
+            view = native.Kind == AiProviderKind.TypeSafe
+                ? view with { TypeOne = native, TypeOneHasKey = state.NativeHasApiKey, Mail = MailClassifier.TypeOne }
+                : view with { Llm = native, LlmHasKey = state.NativeHasApiKey, Mail = MailClassifier.Llm };
+        }
+
+        return view;
     }
 }
 
-/// <summary>What the admin submitted. Blank keys keep the stored ones while the service's kind and URL stay the same.</summary>
+/// <summary>
+/// What the admin submitted: the LLM, the Type 1 model, what mail uses, and call recordings. Blank keys keep the stored
+/// ones while a service's kind and URL stay the same.
+/// </summary>
 public sealed record AiSettingsInput
 {
-    public AiProviderKind Kind { get; init; } = AiProviderKind.Ollama;
+    public AiProviderKind LlmKind { get; init; } = AiProviderKind.Ollama;
 
-    public string? Url { get; init; }
+    public string? LlmUrl { get; init; }
 
-    public string? Model { get; init; }
+    public string? LlmModel { get; init; }
 
-    public string? ApiKey { get; init; }
+    public string? LlmApiKey { get; init; }
 
-    public bool SpamOn { get; init; }
+    public double? LlmRejectAbove { get; init; }
+
+    public string? TypeOneUrl { get; init; }
+
+    public string? TypeOneApiKey { get; init; }
+
+    public double? TypeOneRejectAbove { get; init; }
+
+    public MailClassifier Mail { get; init; } = MailClassifier.BuiltIn;
 
     public MailAiScoring Scoring { get; init; } = MailAiScoring.Automatic;
 
-    public double? RejectAbove { get; init; }
-
+    /// <summary>Nextcloud summarises transcripts with the LLM.</summary>
     public bool SummariesOn { get; init; }
 
     public string? TranscriptionUrl { get; init; }
@@ -129,14 +165,16 @@ public sealed record AiApplyOutcome(Result Mail, Result Groupware, MailAiMode Ma
     /// <summary>The native stage's answer to a sample message, when it was checked.</summary>
     public MailAiProbe? Probe { get; init; }
 
-    /// <summary>Which mailboxes file the hook's junk verdicts into Junk (hook mode), or why that could not be done.</summary>
+    /// <summary>Making every mailbox file junk, when the hook was turned on.</summary>
     public Result<JunkFilingReport>? JunkFiling { get; init; }
 }
 
 /// <summary>
-/// Applies the AI page to Stalwart, then Nextcloud (global admins only). Stalwart gets its own AI stage when it is
-/// licensed and the Nightware hook otherwise; Nextcloud gets transcripts, and summaries when the service speaks
-/// OpenAI-compatible chat. Nothing is rolled back: the page shows each side's outcome.
+/// Applies the AI settings to both backends (ADR 0010, global admins only). Both services, and which one mail uses, are
+/// kept sealed in the Nightware hook, switched on only when the hook is what classifies mail. Mail uses the built-in
+/// filter alone, or the chosen service through Stalwart's own AI stage when licensed and the hook otherwise. Nextcloud
+/// gets transcripts, and summaries with the LLM when it speaks OpenAI-compatible chat. Nothing is rolled back: the page
+/// shows each side's outcome. Applying with no service at all forgets them.
 /// </summary>
 public sealed class ApplyAiSettings(
     IAdminActor actor,
@@ -166,9 +204,14 @@ public sealed class ApplyAiSettings(
         Validated v = valid.Value;
         Result<MailAiState> mailState = await mail.GetAsync(cancellationToken).ConfigureAwait(false);
         Result<GroupwareAiState> groupwareState = await groupware.GetAsync(cancellationToken).ConfigureAwait(false);
+        AiServicesConfig? stored = mailState.IsSuccess ? AiServicesConfig.Unseal(sealer, mailState.Value.SealedHookConfig) : null;
+        AiServicesConfig services = new(
+            Slot(v.Llm, input.LlmApiKey, input.LlmRejectAbove, stored?.Llm),
+            Slot(v.TypeOne, input.TypeOneApiKey, input.TypeOneRejectAbove, stored?.TypeOne),
+            input.Mail);
 
-        (Result mailResult, MailAiMode mode, MailAiProbe? probe) = await ApplyMailAsync(input, v, mailState, cancellationToken).ConfigureAwait(false);
-        Result groupwareResult = await ApplyGroupwareAsync(input, v, groupwareState, cancellationToken).ConfigureAwait(false);
+        (Result mailResult, MailAiMode mode, MailAiProbe? probe) = await ApplyMailAsync(input, services, mailState, cancellationToken).ConfigureAwait(false);
+        Result groupwareResult = await ApplyGroupwareAsync(input, v, services, groupwareState, cancellationToken).ConfigureAwait(false);
         Result<JunkFilingReport>? filing = mode == MailAiMode.Hook && mailResult.IsSuccess
             ? await junkFiling.EnsureAllAsync(cancellationToken).ConfigureAwait(false)
             : (Result<JunkFilingReport>?)null;
@@ -177,9 +220,9 @@ public sealed class ApplyAiSettings(
         {
             Details = new Dictionary<string, string?>
             {
-                ["kind"] = v.Endpoint?.Kind.Key(),
-                ["url"] = v.Endpoint?.Url?.AbsoluteUri,
-                ["model"] = v.Endpoint?.Model,
+                ["llm"] = v.Llm is { } llm ? $"{llm.Kind.Key()} {llm.Model} {llm.Url?.AbsoluteUri}".Trim() : null,
+                ["typeOne"] = v.TypeOne?.Url?.AbsoluteUri,
+                ["mailUses"] = input.Mail.ToString(),
                 ["mail"] = mode.ToString(),
                 ["transcription"] = v.Transcription?.Url.AbsoluteUri,
                 ["summaries"] = (v.Transcription is not null && input.SummariesOn).ToString(),
@@ -188,8 +231,22 @@ public sealed class ApplyAiSettings(
         return new AiApplyOutcome(mailResult, groupwareResult, mode) { Probe = probe, JunkFiling = filing };
     }
 
+    /// <summary>A service as kept: the typed key, else the stored one while the kind and URL are the same.</summary>
+    private static AiServiceSlot? Slot(AiEndpoint? endpoint, string? typedKey, double? rejectAbove, AiServiceSlot? stored)
+    {
+        if (endpoint is null)
+        {
+            return null;
+        }
+
+        string? key = !Blank(typedKey)
+            ? typedKey!.Trim()
+            : stored is not null && stored.Endpoint.Kind == endpoint.Kind && SameUrl(stored.Endpoint.Url, endpoint.Url) ? stored.ApiKey : null;
+        return new AiServiceSlot(endpoint, key, rejectAbove);
+    }
+
     private async Task<(Result Result, MailAiMode Mode, MailAiProbe? Probe)> ApplyMailAsync(
-        AiSettingsInput input, Validated v, Result<MailAiState> state, CancellationToken cancellationToken)
+        AiSettingsInput input, AiServicesConfig services, Result<MailAiState> state, CancellationToken cancellationToken)
     {
         if (!state.IsSuccess)
         {
@@ -197,18 +254,26 @@ public sealed class ApplyAiSettings(
         }
 
         MailAiState current = state.Value;
-        if (!input.SpamOn || v.Endpoint is not { } endpoint)
+        if (services.IsEmpty)
         {
             return (await mail.TurnOffAsync(cancellationToken).ConfigureAwait(false), MailAiMode.Off, null);
         }
 
-        string? typed = Blank(input.ApiKey) ? null : input.ApiKey!.Trim();
+        var store = new MailAiHook(options.SpamHookUrl, services.Seal(sealer), [.. options.SkipNetworks]);
+        if (services.MailService is not { } used)
+        {
+            // The built-in filter alone: Stalwart's own stage off, the hook kept switched off with the services.
+            Result off = await mail.TurnOffAsync(cancellationToken).ConfigureAwait(false);
+            return (off.IsSuccess ? await mail.UseHookAsync(store with { Enabled = false }, cancellationToken).ConfigureAwait(false) : off, MailAiMode.Off, null);
+        }
+
         if (current.Licensed)
         {
+            AiEndpoint endpoint = used.Endpoint;
             if (endpoint.Model.Length == 0)
             {
                 // Stalwart's AI stage must be told a model; laya-mlx's bridge names the one it serves.
-                Result<IReadOnlyList<string>> served = await catalog.ListAsync(endpoint.Kind, endpoint.Url, typed, cancellationToken).ConfigureAwait(false);
+                Result<IReadOnlyList<string>> served = await catalog.ListAsync(endpoint.Kind, endpoint.Url, used.ApiKey, cancellationToken).ConfigureAwait(false);
                 if (!served.IsSuccess)
                 {
                     return (Result.Failure(served.Error), MailAiMode.Native, null);
@@ -217,38 +282,32 @@ public sealed class ApplyAiSettings(
                 endpoint = endpoint with { Model = served.Value[0] };
             }
 
-            // Null keeps Stalwart's key, which it never shows, but only for the same model endpoint.
+            // Null keeps Stalwart's key (which it never shows) for the same endpoint; otherwise the kept key, or none.
             bool same = current.Mode == MailAiMode.Native && endpoint.Kind == current.NativeEndpoint?.Kind && SameUrl(endpoint.Url, current.NativeEndpoint.Url);
-            string? key = typed ?? (same ? null : string.Empty);
+            string? key = used.ApiKey ?? (same ? null : string.Empty);
             Result native = await mail.UseNativeAsync(new NativeMailAi(endpoint, key, input.Scoring), cancellationToken).ConfigureAwait(false);
-            MailAiProbe? probe = null;
-            if (native.IsSuccess)
+            if (!native.IsSuccess)
             {
-                Result<MailAiProbe> probed = await mail.ProbeAsync(cancellationToken).ConfigureAwait(false);
-                probe = probed.IsSuccess ? probed.Value : null;
+                return (native, MailAiMode.Native, null);
             }
 
-            return (native, MailAiMode.Native, probe);
+            Result kept = await mail.UseHookAsync(store with { Enabled = false }, cancellationToken).ConfigureAwait(false);
+            Result<MailAiProbe> probed = await mail.ProbeAsync(cancellationToken).ConfigureAwait(false);
+            return (kept, MailAiMode.Native, probed.IsSuccess ? probed.Value : null);
         }
 
-        SpamHookConfig? previous = current.Mode == MailAiMode.Hook ? SpamHookConfig.Unseal(sealer, current.SealedHookConfig) : null;
-        string? hookKey = typed;
-        if (hookKey is null && previous is not null && previous.Kind == endpoint.Kind && SameUrl(previous.Url, endpoint.Url))
-        {
-            hookKey = previous.ApiKey;
-        }
-        else if (hookKey is null && current.Mode == MailAiMode.Native && current.NativeHasApiKey)
+        if (used.ApiKey is null && current.Mode == MailAiMode.Native && current.NativeHasApiKey
+            && used.Endpoint.Kind == current.NativeEndpoint?.Kind && SameUrl(used.Endpoint.Url, current.NativeEndpoint.Url))
         {
             // Stalwart never returns its model's key, so the hook cannot inherit it.
-            return (Result.Failure(Error.Validation("Stalwart is no longer licensed for its own AI stage, so the console runs the classifier itself: enter the API key again.", "apiKey")), MailAiMode.Hook, null);
+            return (Result.Failure(Error.Validation("Stalwart is no longer licensed for its own AI stage, so the console runs the classifier itself: enter the API key again.",
+                input.Mail == MailClassifier.TypeOne ? "typeOneApiKey" : "llmApiKey")), MailAiMode.Hook, null);
         }
 
-        var config = new SpamHookConfig(endpoint.Kind, endpoint.Url, endpoint.Model, hookKey) { RejectAbove = input.RejectAbove };
-        Result hook = await mail.UseHookAsync(new MailAiHook(options.SpamHookUrl, config.Seal(sealer), [.. options.SkipNetworks]), cancellationToken).ConfigureAwait(false);
-        return (hook, MailAiMode.Hook, null);
+        return (await mail.UseHookAsync(store, cancellationToken).ConfigureAwait(false), MailAiMode.Hook, null);
     }
 
-    private async Task<Result> ApplyGroupwareAsync(AiSettingsInput input, Validated v, Result<GroupwareAiState> state, CancellationToken cancellationToken)
+    private async Task<Result> ApplyGroupwareAsync(AiSettingsInput input, Validated v, AiServicesConfig services, Result<GroupwareAiState> state, CancellationToken cancellationToken)
     {
         if (!state.IsSuccess)
         {
@@ -261,52 +320,76 @@ public sealed class ApplyAiSettings(
         }
 
         GroupwareAiState current = state.Value;
-        bool summaries = input.SummariesOn && v.Endpoint is { } e && e.Kind.ServesNextcloud();
-        Uri serviceUrl = summaries ? v.Endpoint!.Kind.OpenAiBase(v.Endpoint.Url)! : transcription.Url;
+        bool summaries = input.SummariesOn && services.Llm is { } llm && llm.Endpoint.Kind.ServesNextcloud();
+        Uri serviceUrl = summaries ? services.Llm!.Endpoint.Kind.OpenAiBase(services.Llm.Endpoint.Url)! : transcription.Url;
 
         // Without summaries Nextcloud's service URL is the transcription server's, and so is its key.
-        string? typedKey = summaries ? input.ApiKey : input.TranscriptionApiKey;
-        string? key = !Blank(typedKey) ? typedKey!.Trim() : SameUrl(current.ServiceUrl, serviceUrl) ? null : string.Empty;
+        string? knownKey = summaries ? services.Llm!.ApiKey : (Blank(input.TranscriptionApiKey) ? null : input.TranscriptionApiKey!.Trim());
+        string? key = knownKey ?? (SameUrl(current.ServiceUrl, serviceUrl) ? null : string.Empty);
         string? transcriptionKey = !Blank(input.TranscriptionApiKey)
             ? input.TranscriptionApiKey!.Trim()
             : SameUrl(current.Transcription?.Url, transcription.Url) ? null : string.Empty;
 
         return await groupware.ApplyAsync(
-            new GroupwareAiChange(serviceUrl, summaries ? v.Endpoint!.Model : null, key, transcription, transcriptionKey),
+            new GroupwareAiChange(serviceUrl, summaries ? services.Llm!.Endpoint.Model : null, key, transcription, transcriptionKey),
             cancellationToken).ConfigureAwait(false);
     }
 
     internal static Result<Validated> Validate(AiSettingsInput input)
     {
-        AiEndpoint? endpoint = null;
-        bool needsService = input.SpamOn || input.SummariesOn;
-        if (needsService)
+        ArgumentNullException.ThrowIfNull(input);
+        if (input.LlmKind == AiProviderKind.TypeSafe)
         {
-            if (input.Kind.NeedsModel() && Blank(input.Model))
-            {
-                return Error.Validation("Choose the model the service should use.", "model");
-            }
-
-            Uri? url = null;
-            if (!Blank(input.Url))
-            {
-                if (!TryHttpUrl(input.Url!, out url))
-                {
-                    return Error.Validation("Enter the service's base URL as http(s)://host[:port][/path].", "url");
-                }
-            }
-            else if (input.Kind.NeedsUrl())
-            {
-                return Error.Validation($"Enter the {input.Kind.Name()} server's base URL, as the mail server and Nextcloud containers reach it.", "url");
-            }
-
-            // laya-mlx serves one model: whatever was posted for it is ignored.
-            endpoint = new AiEndpoint(input.Kind, url, input.Kind.NeedsModel() ? input.Model!.Trim() : string.Empty);
+            return Error.Validation("laya-mlx is the Type 1 model: set it up there, not as the LLM.", "llmKind");
         }
 
-        if (input.RejectAbove is { } reject && (double.IsNaN(reject) || reject < 0.5 || reject > 1))
+        AiEndpoint? llm = null;
+        bool llmGiven = !Blank(input.LlmModel) || !Blank(input.LlmUrl);
+        if (llmGiven)
         {
-            return Error.Validation("The refusal threshold is a confidence between 0.5 and 1, or empty to never refuse.", "rejectAbove");
+            if (Blank(input.LlmModel))
+            {
+                return Error.Validation("Choose the LLM's model.", "llmModel");
+            }
+
+            Result<Uri?> url = ServiceUrl(input.LlmUrl, input.LlmKind, "llmUrl");
+            if (!url.IsSuccess)
+            {
+                return url.Error;
+            }
+
+            llm = new AiEndpoint(input.LlmKind, url.Value, input.LlmModel!.Trim());
+        }
+
+        AiEndpoint? typeOne = null;
+        if (!Blank(input.TypeOneUrl))
+        {
+            Result<Uri?> url = ServiceUrl(input.TypeOneUrl, AiProviderKind.TypeSafe, "typeOneUrl");
+            if (!url.IsSuccess)
+            {
+                return url.Error;
+            }
+
+            // laya-mlx serves one model and answers without being told which.
+            typeOne = new AiEndpoint(AiProviderKind.TypeSafe, url.Value, string.Empty);
+        }
+
+        if (input.Mail == MailClassifier.Llm && llm is null)
+        {
+            return Error.Validation("Mail is set to use the LLM: set up the LLM below, or choose another option.", "mail");
+        }
+
+        if (input.Mail == MailClassifier.TypeOne && typeOne is null)
+        {
+            return Error.Validation("Mail is set to use the Type 1 model: enter its URL below, or choose another option.", "mail");
+        }
+
+        foreach ((double? reject, string target) in new[] { (input.LlmRejectAbove, "llmRejectAbove"), (input.TypeOneRejectAbove, "typeOneRejectAbove") })
+        {
+            if (reject is { } r && (double.IsNaN(r) || r < 0.5 || r > 1))
+            {
+                return Error.Validation("The refusal threshold is a confidence between 0.5 and 1, or empty to never refuse.", target);
+            }
         }
 
         AiTranscription? transcription = null;
@@ -329,9 +412,14 @@ public sealed class ApplyAiSettings(
 
         if (input.SummariesOn)
         {
-            if (!input.Kind.ServesNextcloud())
+            if (llm is null)
             {
-                return Error.Validation($"Nextcloud summarises with an OpenAI-compatible chat model; {input.Kind.Name()} cannot be used for summaries.", "summariesOn");
+                return Error.Validation("Call summaries use the LLM: set it up below.", "summariesOn");
+            }
+
+            if (!llm.Kind.ServesNextcloud())
+            {
+                return Error.Validation($"Nextcloud summarises with an OpenAI-compatible chat model; {llm.Kind.Name()} cannot be used for summaries.", "summariesOn");
             }
 
             if (transcription is null)
@@ -340,7 +428,21 @@ public sealed class ApplyAiSettings(
             }
         }
 
-        return new Validated(endpoint, transcription);
+        return new Validated(llm, typeOne, transcription);
+    }
+
+    private static Result<Uri?> ServiceUrl(string? text, AiProviderKind kind, string target)
+    {
+        if (Blank(text))
+        {
+            return kind.NeedsUrl()
+                ? Error.Validation($"Enter the {kind.Name()} server's base URL, as the mail server and Nextcloud containers reach it.", target)
+                : Result<Uri?>.Success(null);
+        }
+
+        return TryHttpUrl(text!, out Uri? url)
+            ? Result<Uri?>.Success(url)
+            : Error.Validation("Enter the service's base URL as http(s)://host[:port][/path].", target);
     }
 
     private static bool TryHttpUrl(string text, out Uri? url) =>
@@ -351,5 +453,5 @@ public sealed class ApplyAiSettings(
 
     private static bool Blank(string? value) => string.IsNullOrWhiteSpace(value);
 
-    internal sealed record Validated(AiEndpoint? Endpoint, AiTranscription? Transcription);
+    internal sealed record Validated(AiEndpoint? Llm, AiEndpoint? TypeOne, AiTranscription? Transcription);
 }

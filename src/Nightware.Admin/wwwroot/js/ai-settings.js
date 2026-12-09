@@ -1,8 +1,8 @@
 // The AI page's own script (Pages/Ai/Index.cshtml). A file, not inline script: the page's Content-Security-Policy allows
-// scripts from this origin only. Without it the page still works: "Find models" reloads it with the model list.
-// - laya-mlx serves one model: its model field is hidden, and the bridge's model is named instead.
-// - Once a base URL is known, the console asks the service for its models (the URL is as the containers reach it, so
-//   the browser never calls it) and the model field becomes a list of them, keeping a model already chosen.
+// scripts from this origin only. Without it the page still works: "Find models" reloads it with the LLM's models.
+// - Once the LLM's base URL is known, the console asks it for its models (the URL is as the containers reach it, so the
+//   browser never calls it) and the model field becomes a list of them, keeping a model already chosen.
+// - Once the Type 1 model's URL is known, the console asks the bridge which model it serves, and says so.
 (function () {
   "use strict";
   var form = document.getElementById("ai-form");
@@ -10,34 +10,60 @@
     return;
   }
 
-  var kind = form.querySelector("[name='Form.Kind']");
-  var url = form.querySelector("[name='Form.Url']");
-  var key = form.querySelector("[name='apiKey']");
-  var row = document.getElementById("model-row");
-  var note = document.getElementById("typesafe-note");
-  var status = document.getElementById("model-status");
-  var find = document.getElementById("find-models");
   var token = form.querySelector("[name='__RequestVerificationToken']");
-  var asked = 0;
+  var llmKind = form.querySelector("[name='Form.LlmKind']");
+  var llmUrl = form.querySelector("[name='Form.LlmUrl']");
+  var llmKey = form.querySelector("[name='llmApiKey']");
+  var typeOneUrl = form.querySelector("[name='Form.TypeOneUrl']");
+  var typeOneKey = form.querySelector("[name='typeOneApiKey']");
+  var modelStatus = document.getElementById("model-status");
+  var typeOneStatus = document.getElementById("type-one-status");
+  var find = document.getElementById("find-models");
+  var asked = { llm: 0, typeOne: 0 };
 
-  function laya() {
-    return kind.value === "typesafe";
-  }
-
-  function modelField() {
-    return form.querySelector("[name='Form.Model']");
-  }
-
-  function showFields() {
-    row.hidden = laya();
-    note.hidden = !laya();
+  function ask(slot, kind, url, key, done, status, urlOptional) {
+    if ((!url && !urlOptional) || !token) {
+      status.textContent = "";
+      return;
+    }
+    var mine = ++asked[slot];
+    var data = new FormData();
+    data.append("kind", kind);
+    data.append("url", url);
+    data.append("apiKey", key || "");
+    data.append("__RequestVerificationToken", token.value);
+    status.textContent = "Asking the service for its models…";
+    fetch(form.getAttribute("data-models-url"), {
+      method: "POST",
+      body: data,
+      credentials: "same-origin",
+      headers: { Accept: "application/json" },
+    })
+      .then(function (response) {
+        return response.json();
+      })
+      .then(function (answer) {
+        if (mine !== asked[slot]) {
+          return;
+        }
+        if (answer.models && answer.models.length) {
+          done(answer.models);
+        } else {
+          status.textContent = answer.error || "The service listed no models.";
+        }
+      })
+      .catch(function () {
+        if (mine === asked[slot]) {
+          status.textContent = "The console could not ask the service for its models.";
+        }
+      });
   }
 
   function useList(models) {
-    var field = modelField();
+    var field = form.querySelector("[name='Form.LlmModel']");
     var chosen = field.value;
     var list = document.createElement("select");
-    list.name = "Form.Model";
+    list.name = "Form.LlmModel";
     list.id = field.id;
     var names = models.slice();
     if (chosen && names.indexOf(chosen) < 0) {
@@ -51,63 +77,36 @@
     });
     list.value = chosen && names.indexOf(chosen) >= 0 ? chosen : names[0];
     field.replaceWith(list);
+    modelStatus.textContent = models.length === 1 ? "1 model available." : models.length + " models available.";
   }
 
-  function ask() {
-    if (!url.value || !token) {
-      status.textContent = "";
+  function askLlm() {
+    var cloud = llmKind.value === "anthropic" || llmKind.value === "gemini";
+    if (cloud && !(llmKey && llmKey.value)) {
+      modelStatus.textContent = "";
       return;
     }
-    var mine = ++asked;
-    var data = new FormData();
-    data.append("Form.Kind", kind.value);
-    data.append("Form.Url", url.value);
-    data.append("apiKey", key ? key.value : "");
-    data.append("__RequestVerificationToken", token.value);
-    status.textContent = "Asking the service for its models…";
-    fetch(form.getAttribute("data-models-url"), {
-      method: "POST",
-      body: data,
-      credentials: "same-origin",
-      headers: { Accept: "application/json" },
-    })
-      .then(function (response) {
-        return response.json();
-      })
-      .then(function (answer) {
-        if (mine !== asked) {
-          return;
-        }
-        if (answer.models && answer.models.length) {
-          if (laya()) {
-            note.textContent = "laya-mlx serves one model and needs no model name: this bridge serves " + answer.models[0] + ".";
-            status.textContent = "";
-          } else {
-            useList(answer.models);
-            status.textContent = answer.models.length === 1 ? "1 model available." : answer.models.length + " models available.";
-          }
-        } else {
-          status.textContent = answer.error || "The service listed no models.";
-        }
-      })
-      .catch(function () {
-        if (mine === asked) {
-          status.textContent = "The console could not ask the service for its models.";
-        }
-      });
+    ask("llm", llmKind.value, llmUrl.value, llmKey && llmKey.value, useList, modelStatus, cloud);
   }
 
-  kind.addEventListener("change", function () {
-    showFields();
-    ask();
-  });
-  url.addEventListener("change", ask);
+  function askTypeOne() {
+    ask("typeOne", "typesafe", typeOneUrl.value, typeOneKey && typeOneKey.value, function (models) {
+      typeOneStatus.textContent = "This bridge serves " + models[0] + ".";
+    }, typeOneStatus);
+  }
+
+  llmKind.addEventListener("change", askLlm);
+  llmUrl.addEventListener("change", askLlm);
+  if (llmKey) {
+    llmKey.addEventListener("change", askLlm);
+  }
+  typeOneUrl.addEventListener("change", askTypeOne);
   if (find) {
     find.addEventListener("click", function (event) {
       event.preventDefault();
-      ask();
+      askLlm();
     });
   }
-  showFields();
-  ask();
+  askLlm();
+  askTypeOne();
 })();

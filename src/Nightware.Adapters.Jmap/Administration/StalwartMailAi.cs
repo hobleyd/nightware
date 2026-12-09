@@ -38,7 +38,7 @@ internal sealed partial class StalwartMailAi(IStalwartManagementClient client, I
 
         Snapshot s = read.Value;
         bool native = s.Model is not null && s.SpamAi is { } ai && Type(ai) == "Enable" && TierModelIds(ai).Contains(Id(s.Model));
-        MailAiMode mode = native ? MailAiMode.Native : s.Hooks.Count > 0 ? MailAiMode.Hook : MailAiMode.Off;
+        MailAiMode mode = native ? MailAiMode.Native : s.Hooks.Count > 0 && IsSwitchedOn(s.Hooks[0]) ? MailAiMode.Hook : MailAiMode.Off;
         return new MailAiState(s.Licensed, mode)
         {
             NativeEndpoint = s.Model is null ? null : Endpoint(s.Model),
@@ -101,7 +101,6 @@ internal sealed partial class StalwartMailAi(IStalwartManagementClient client, I
         var request = new JmapRequestBuilder();
         var enable = request.Add(StalwartMethods.SpamAiSet, new StalwartSetRequest { Update = new Dictionary<string, JsonObject> { [Singleton] = spamAi } });
         var cleanModels = s.Models.All(m => Id(m) == modelId) ? null : request.Add(StalwartMethods.AiModelSet, new StalwartSetRequest { Destroy = [.. s.Models.Select(Id).Where(id => id != modelId)] });
-        var cleanHooks = s.Hooks.Count == 0 ? null : request.Add(StalwartMethods.MtaHookSet, new StalwartSetRequest { Destroy = [.. s.Hooks.Select(Id)] });
         var reload = request.Add(StalwartMethods.ActionSet, StalwartMailDomains.ReloadSettings());
         Result<JmapResponse> response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
         if (!response.IsSuccess)
@@ -116,7 +115,7 @@ internal sealed partial class StalwartMailAi(IStalwartManagementClient client, I
         }
 
         LogNative(logger, settings.Endpoint.Kind, settings.Endpoint.Model);
-        return Finish(response.Value, reload, cleanModels, cleanHooks);
+        return Finish(response.Value, reload, cleanModels, null);
     }
 
     public async Task<Result> UseHookAsync(MailAiHook hook, CancellationToken cancellationToken)
@@ -128,7 +127,7 @@ internal sealed partial class StalwartMailAi(IStalwartManagementClient client, I
             return read.Error;
         }
 
-        Result<string> enable = EnableExpression(hook.SkipNetworks);
+        Result<string> enable = hook.Enabled ? EnableExpression(hook.SkipNetworks) : Off;
         if (!enable.IsSuccess)
         {
             return enable.Error;
@@ -150,8 +149,9 @@ internal sealed partial class StalwartMailAi(IStalwartManagementClient client, I
         var write = request.Add(StalwartMethods.MtaHookSet, keep is null
             ? new StalwartSetRequest { Create = new Dictionary<string, JsonObject> { ["h"] = body } }
             : new StalwartSetRequest { Update = new Dictionary<string, JsonObject> { [keep] = body } });
-        var disable = request.Add(StalwartMethods.SpamAiSet, DisableSpamAi());
-        var cleanModels = s.Models.Count == 0 ? null : request.Add(StalwartMethods.AiModelSet, new StalwartSetRequest { Destroy = [.. s.Models.Select(Id)] });
+        // Switched off, the hook only holds the services: Stalwart's own stage (if it is what mail uses) stays.
+        var disable = hook.Enabled ? request.Add(StalwartMethods.SpamAiSet, DisableSpamAi()) : null;
+        var cleanModels = !hook.Enabled || s.Models.Count == 0 ? null : request.Add(StalwartMethods.AiModelSet, new StalwartSetRequest { Destroy = [.. s.Models.Select(Id)] });
         var cleanHooks = s.Hooks.Count <= 1 ? null : request.Add(StalwartMethods.MtaHookSet, new StalwartSetRequest { Destroy = [.. s.Hooks.Skip(1).Select(Id)] });
         var reload = request.Add(StalwartMethods.ActionSet, StalwartMailDomains.ReloadSettings());
         Result<JmapResponse> response = await client.SendAsync(request, cancellationToken).ConfigureAwait(false);
@@ -168,13 +168,12 @@ internal sealed partial class StalwartMailAi(IStalwartManagementClient client, I
             return written;
         }
 
-        Result disabled = response.Value.Get(disable).Match(static r => r.Updated(Singleton), static e => Result.Failure(e));
-        if (!disabled.IsSuccess)
+        if (disable is not null && response.Value.Get(disable).Match(static r => r.Updated(Singleton), static e => Result.Failure(e)) is { IsSuccess: false } disabled)
         {
             return disabled;
         }
 
-        LogHook(logger, hook.Url);
+        LogHook(logger, hook.Url, hook.Enabled);
         return Finish(response.Value, reload, cleanModels, cleanHooks);
     }
 
@@ -392,6 +391,14 @@ internal sealed partial class StalwartMailAi(IStalwartManagementClient client, I
         return [.. tiers.OfType<JsonObject>().Select(static t => Text(t["modelId"])).OfType<string>()];
     }
 
+    /// <summary>The <c>enable</c> expression of a hook kept only to hold the services: never true.</summary>
+    internal const string Off = "false";
+
+    /// <summary>Whether Stalwart calls the hook: its <c>enable</c> expression is anything but the constant <c>false</c>.</summary>
+    internal static bool IsSwitchedOn(JsonObject hook) =>
+        !(hook["enable"] is JsonObject enable && Text(enable["else"]) is { } expression && expression.Trim() == Off
+          && (enable["match"] is not JsonObject match || match.Count == 0));
+
     private static string? HookConfig(JsonObject hook) =>
         hook["httpHeaders"] is JsonObject headers
             ? headers.FirstOrDefault(static h => string.Equals(h.Key, SpamHookConfig.HeaderName, StringComparison.OrdinalIgnoreCase)).Value is JsonValue v && v.TryGetValue(out string? text) ? text : null
@@ -411,8 +418,8 @@ internal sealed partial class StalwartMailAi(IStalwartManagementClient client, I
     [LoggerMessage(Level = LogLevel.Information, Message = "Stalwart's AI spam stage now uses the {Kind} model {Model}")]
     private static partial void LogNative(ILogger logger, AiProviderKind kind, string model);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Stalwart now sends inbound mail to the console's spam hook at {Url}")]
-    private static partial void LogHook(ILogger logger, Uri url);
+    [LoggerMessage(Level = LogLevel.Information, Message = "Stalwart's spam hook at {Url} written, switched on: {On}")]
+    private static partial void LogHook(ILogger logger, Uri url, bool on);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Stalwart's AI classification turned off")]
     private static partial void LogOff(ILogger logger);

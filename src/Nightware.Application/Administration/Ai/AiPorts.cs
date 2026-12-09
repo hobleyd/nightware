@@ -12,12 +12,16 @@ public interface IMailAi
     Task<Result<MailAiState>> GetAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Writes the <c>nightware</c> model and turns Stalwart's AI spam stage on with it, removing the Nightware hook.
-    /// A null <see cref="NativeMailAi.ApiKey"/> keeps the stored key (the model's kind and URL are unchanged).
+    /// Writes the <c>nightware</c> model and turns Stalwart's AI spam stage on with it. The Nightware hook is left as it is
+    /// (the caller keeps it switched off, holding the services). A null <see cref="NativeMailAi.ApiKey"/> keeps the stored
+    /// key (the model's kind and URL are unchanged).
     /// </summary>
     Task<Result> UseNativeAsync(NativeMailAi settings, CancellationToken cancellationToken);
 
-    /// <summary>Writes the Nightware hook (creating or updating it) and turns Stalwart's own AI stage off.</summary>
+    /// <summary>
+    /// Writes the Nightware hook (creating or updating it). Switched on, Stalwart's own AI stage and model are turned off;
+    /// switched off, they are left as they are.
+    /// </summary>
     Task<Result> UseHookAsync(MailAiHook hook, CancellationToken cancellationToken);
 
     /// <summary>Removes the Nightware hook and model and turns Stalwart's AI stage off.</summary>
@@ -30,7 +34,10 @@ public interface IMailAi
     Task<Result<MailAiProbe>> ProbeAsync(CancellationToken cancellationToken);
 }
 
-/// <summary>What Stalwart holds. <see cref="SealedHookConfig"/> is the hook's sealed configuration (<see cref="SpamHookConfig"/>).</summary>
+/// <summary>
+/// What Stalwart holds. <see cref="SealedHookConfig"/> is the hook's sealed configuration (<see cref="AiServicesConfig"/>),
+/// there whether the hook is switched on (<see cref="MailAiMode.Hook"/>) or only holds the services.
+/// </summary>
 public sealed record MailAiState(bool Licensed, MailAiMode Mode)
 {
     /// <summary>The <c>nightware</c> model, when there is one.</summary>
@@ -45,8 +52,15 @@ public sealed record MailAiState(bool Licensed, MailAiMode Mode)
 
 public sealed record NativeMailAi(AiEndpoint Endpoint, string? ApiKey, MailAiScoring Scoring);
 
-/// <summary>The hook as written: where Stalwart sends messages, its sealed configuration, and the networks it skips.</summary>
-public sealed record MailAiHook(Uri Url, string SealedConfig, IReadOnlyList<string> SkipNetworks);
+/// <summary>
+/// The hook as written: where Stalwart sends messages, its sealed configuration, and the networks it skips. A hook that is
+/// not <see cref="Enabled"/> is kept switched off (its <c>enable</c> expression is <c>false</c>; Stalwart then never calls
+/// it, verified on 1.1.0): it only holds the sealed AI services while mail uses the built-in filter or Stalwart's own stage.
+/// </summary>
+public sealed record MailAiHook(Uri Url, string SealedConfig, IReadOnlyList<string> SkipNetworks)
+{
+    public bool Enabled { get; init; } = true;
+}
 
 /// <summary>Whether Stalwart's AI stage ran on the sample (<c>aiGate</c>), and its verdict.</summary>
 public sealed record MailAiProbe(bool Ran, string? Gate, string? Verdict);

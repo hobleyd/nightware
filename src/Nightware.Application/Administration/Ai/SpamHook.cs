@@ -109,10 +109,16 @@ public sealed class ClassifyInboundMessage(ISecretSealer sealer, IMessageClassif
     public async Task<(SpamHookDecision Decision, Error? Failure)> ExecuteAsync(string? sealedConfig, InboundMessage message, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(message);
-        SpamHookConfig? config = SpamHookConfig.Unseal(sealer, sealedConfig);
-        if (config is null)
+        AiServicesConfig? services = AiServicesConfig.Unseal(sealer, sealedConfig);
+        if (services is null)
         {
             return (SpamHookDecision.Unchanged, Error.Forbidden("The hook's configuration did not open."));
+        }
+
+        // A hook kept only to hold the services is never called; if it is, there is nothing to classify with.
+        if (services.ForHook() is not { } config)
+        {
+            return (SpamHookDecision.Unchanged, null);
         }
 
         message = message with { Authentication = await AuthenticateAsync(message, cancellationToken).ConfigureAwait(false) };

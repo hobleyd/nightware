@@ -53,15 +53,11 @@ public sealed class ListAiModels(IAdminActor actor, IAiModelCatalog catalog, IMa
     private async Task<string?> StoredKeyAsync(AiProviderKind kind, Uri? url, CancellationToken cancellationToken)
     {
         Result<MailAiState> state = await mail.GetAsync(cancellationToken).ConfigureAwait(false);
-        if (!state.IsSuccess || state.Value.Mode != MailAiMode.Hook)
-        {
-            return null;
-        }
-
-        SpamHookConfig? stored = SpamHookConfig.Unseal(sealer, state.Value.SealedHookConfig);
-        return stored is not null && stored.Kind == kind
-            && string.Equals(stored.Url?.AbsoluteUri.TrimEnd('/'), url?.AbsoluteUri.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
-            ? stored.ApiKey
+        AiServicesConfig? stored = state.IsSuccess ? AiServicesConfig.Unseal(sealer, state.Value.SealedHookConfig) : null;
+        AiServiceSlot? slot = kind == AiProviderKind.TypeSafe ? stored?.TypeOne : stored?.Llm;
+        return slot is not null && slot.Endpoint.Kind == kind
+            && string.Equals(slot.Endpoint.Url?.AbsoluteUri.TrimEnd('/'), url?.AbsoluteUri.TrimEnd('/'), StringComparison.OrdinalIgnoreCase)
+            ? slot.ApiKey
             : null;
     }
 }
