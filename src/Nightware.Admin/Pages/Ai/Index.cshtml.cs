@@ -199,8 +199,8 @@ public sealed class IndexModel(
         AiApplyOutcome outcome = applied.Value;
         if (outcome.Mail.IsSuccess && outcome.Groupware.IsSuccess)
         {
-            Notice = AppliedNotice(input, outcome);
-            return RedirectToPage();
+            Notice = "Saved. " + AppliedNotice(input, outcome);
+            return RedirectToPage(null, null, null, "saved");
         }
 
         foreach ((string side, Result result) in new[] { ("Mail server", outcome.Mail), ("Nextcloud", outcome.Groupware) })
@@ -249,7 +249,7 @@ public sealed class IndexModel(
         if (applied.Value is { Mail.IsSuccess: true, Groupware.IsSuccess: true })
         {
             Notice = "The AI services are forgotten: mail uses the built-in spam filter only, and Nextcloud no longer transcribes recordings.";
-            return RedirectToPage();
+            return RedirectToPage(null, null, null, "saved");
         }
 
         foreach (Result result in new[] { applied.Value.Mail, applied.Value.Groupware }.Where(static r => !r.IsSuccess))

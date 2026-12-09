@@ -128,6 +128,20 @@
     });
   });
 
+  // Saving: say so on the button while the servers are written (it can take a few seconds), and when the page comes
+  // back with errors from a save that did not go through, bring them into view beside the button.
+  var save = document.getElementById("save");
+  form.addEventListener("submit", function (event) {
+    if (event.submitter === save) {
+      save.disabled = true;
+      save.textContent = "Saving…";
+    }
+  });
+  var outcome = document.getElementById("saved");
+  if (outcome && outcome.querySelector(".errors li") && !location.hash) {
+    outcome.scrollIntoView({ block: "center" });
+  }
+
   llmKind.addEventListener("change", askLlm);
   llmUrl.addEventListener("change", askLlm);
   if (llmKey) {

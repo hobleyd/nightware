@@ -25,7 +25,6 @@
 <form method="post" asp-page-handler="Apply" id="ai-form" data-models-url="@Url.Page("/Ai/Index", "Models")">
 <section class="panel ai">
     <h1>AI services</h1>
-    <partial name="_Messages" />
     <p class="hint">What the stack uses AI for, and with which service. Set up an LLM, a Type 1 model and a transcription server below; the mail server keeps them, encrypted, and Nextcloud keeps what it uses.</p>
     @if (mail?.HookUnreadable == true)
     {
@@ -81,7 +80,11 @@
         <label class="choice"><input asp-for="Form.Shadow" type="checkbox"> Shadow mode: Stalwart logs the AI verdicts and adds them as a header, without scoring them</label>
     }
 
-    <button type="submit">Save</button>
+    <button type="submit" id="save">Save</button>
+    @* What saving did, beside the button that did it (the page comes back scrolled here). *@
+    <div id="saved" class="ai-outcome">
+        <partial name="_Messages" />
+    </div>
     <p class="hint">Saves everything on this page to the mail server and Nextcloud. Keys left empty keep the stored ones while a service's kind and URL stay the same; a local server usually needs none. Keys are stored encrypted and never shown.</p>
 </section>
 

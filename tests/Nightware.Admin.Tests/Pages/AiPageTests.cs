@@ -117,11 +117,17 @@ public sealed class AiPageTests : IAsyncDisposable
         using HttpResponseMessage done = await ConsoleHost.PostFormAsync(client, "/ai", "/ai?handler=Apply", Fields);
 
         done.StatusCode.ShouldBe(HttpStatusCode.Redirect);
+        done.Headers.Location!.OriginalString.ShouldEndWith("/ai#saved");
         MailAiHook hook = (MailAiHook)_host.MailAi.ReceivedCalls().Single(c => c.GetMethodInfo().Name == nameof(IMailAi.UseHookAsync)).GetArguments()[0]!;
         hook.Enabled.ShouldBeTrue();
         await _host.GroupwareAi.Received(1).ApplyAsync(Arg.Is<GroupwareAiChange>(c => c.SummaryModel == "gemma4:26b"), Arg.Any<CancellationToken>());
         string after = await client.GetStringAsync(done.Headers.Location!.OriginalString, Ct);
         after.ShouldContain("Nightware&#x27;s classifier, using the LLM");
+        // The outcome sits right under the Save button, where the page comes back scrolled to.
+        int button = after.IndexOf("id=\"save\"", StringComparison.Ordinal);
+        int notice = after.IndexOf("<p class=\"notice\" role=\"status\">Saved. ", StringComparison.Ordinal);
+        notice.ShouldBeGreaterThan(button);
+        notice.ShouldBeLessThan(after.IndexOf("<h2>LLM</h2>", StringComparison.Ordinal));
         after.ShouldContain("0.9 confidence");
     }
 
@@ -288,7 +294,7 @@ public sealed class AiPageTests : IAsyncDisposable
         string html = await _host.ClientAs(ConsoleHost.GlobalAdmin).GetStringAsync("/ai", Ct);
 
         html.ShouldContain("<main id=\"main\" class=\"wide\">");
-        int save = html.IndexOf("<button type=\"submit\">Save</button>", StringComparison.Ordinal);
+        int save = html.IndexOf("<button type=\"submit\" id=\"save\">Save</button>", StringComparison.Ordinal);
         save.ShouldBeGreaterThan(html.IndexOf("Call summaries:", StringComparison.Ordinal));
         save.ShouldBeLessThan(html.IndexOf("<h2>LLM</h2>", StringComparison.Ordinal));
         html.ShouldNotContain("Apply to both servers");
